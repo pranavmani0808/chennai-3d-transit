@@ -1,0 +1,470 @@
+// Goes through the built app the way a passenger would, on several screens: node tests/user.mjs [group]
+// Writes shots/user-*.png to look at.
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { chromium } from "playwright";
+import { preview } from "vite";
+
+await mkdir("shots", { recursive: true });
+const port = 6100 + (process.pid % 300);
+const server = await preview({ preview: { port, strictPort: true }, logLevel: "error" });
+const browser = await chromium.launch({ channel: "chromium", args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
+const DESK = { viewport: { width: 1440, height: 900 } };
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
+let failed = 0;
+
+async function open(query, options, before) {
+  const page = await browser.newPage(options);
+  page.setDefaultTimeout(8000);
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && page.errors.push(m.text()));
+  await before?.(page);
+  await page.goto(`http://localhost:${port}/?shot&${query}`);
+  await page.waitForFunction(() => window.__metro?.stats.ready, null, { timeout: 40_000 });
+  await page.waitForTimeout(500);
+  return page;
+}
+async function check(name, run) {
+  try {
+    const note = await run();
+    console.log(`ok    ${name}${note ? `  (${note})` : ""}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL  ${name}: ${e.message.slice(0, 500)}`);
+  }
+}
+const text = (page, sel) => page.locator(sel).innerText();
+const shot = (page, name) => page.screenshot({ path: `shots/user-${name}.png` });
+const until = (page, fn, arg, options) => page.waitForFunction(fn, arg ?? null, options);
+/** Pretend it is this time in Chennai. */
+const at = (hhmm) => (page) =>
+  page.addInitScript((t) => {
+    const real = Date.now;
+    const [h, m] = t.split(":").map(Number);
+    const now = (real() / 1000 + 19800) % 86400;
+    const shift = (h * 3600 + m * 60 - now) * 1000;
+    Date.now = () => real() + shift;
+  }, hhmm);
+/** Panels that overlap each other or leave the screen, and page errors. */
+const layout = async (page) => {
+  const bad = await page.evaluate(() => {
+    const all = [...document.querySelectorAll(".glass, #credits")].map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    const out = [];
+    for (const [id, r] of all) if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${id} leaves the screen`);
+    all.forEach(([a, r], i) => all.slice(i + 1).forEach(([b, s]) => {
+      if (r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1) out.push(`${a} overlaps ${b}`);
+    }));
+    const [n, l] = ["#count", "#per-line li"].map((s) => document.querySelector(s).getBoundingClientRect());
+    const words = document.querySelector("#count span").getBoundingClientRect();
+    if (Math.abs(n.top - l.top) < 14 && words.right > l.left) out.push("train counts overlap");
+    const price = document.querySelector(".price")?.getBoundingClientRect(), sheet = document.querySelector("#ticket").getBoundingClientRect();
+    if (price && sheet.height && price.bottom > sheet.bottom) out.push("price hidden below the fold");
+    if (document.documentElement.scrollWidth > innerWidth) out.push("page scrolls sideways");
+    return out;
+  });
+  assert.deepEqual(bad, []);
+};
+const cam = (page) => page.evaluate(() => { const { view, env } = window.__metro; return { x: view.camera.position.x, y: view.camera.position.y, z: view.camera.position.z, range: env.range, mode: view.mode }; });
+const trainSpot = (page, pick) =>
+  page.evaluate((src) => {
+    const { trains, view } = window.__metro;
+    const f = eval(src);
+    for (const v of trains.views.filter((v) => v.state.running && f(v))) {
+      const p = v.centre.clone().project(view.camera);
+      const [x, y] = [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight];
+      const named = [...document.querySelectorAll("#labels div")].some((e) => { const r = e.getBoundingClientRect(); return !e.hidden && x > r.left - 8 && x < r.right + 8 && y > r.top - 10 && y < r.bottom + 10; });
+      const crowd = trains.views.some((o) => { if (o === v || !o.state.running) return false; const q = o.centre.clone().project(view.camera); return Math.hypot(((q.x + 1) / 2) * innerWidth - x, ((1 - q.y) / 2) * innerHeight - y) < 14; });
+      if (!named && !crowd && p.z < 1 && document.elementFromPoint(x, y)?.id === "scene") return { x, y, id: v.state.id };
+    }
+    return null;
+  }, pick);
+
+const groups = {
+  async trips() {
+    const page = await open("t=12:00&q=low", DESK);
+    await check("ticket: every pair of open stations, both ways", async () => {
+      const r = await page.evaluate(() => {
+        const [f, t, box] = ["#from", "#to", "#fare"].map((s) => document.querySelector(s));
+        const ids = [...new Set([...f.options].filter((o) => !o.disabled).map((o) => o.value))];
+        const price = {};
+        const bad = [];
+        const legs = {};
+        for (const a of ids) for (const b of ids) {
+          f.value = a; t.value = b;
+          t.dispatchEvent(new Event("change"));
+          const s = box.innerText;
+          if (a === b) { if (!/two different/.test(s)) bad.push(`${a} twice: ${s}`); continue; }
+          const p = Number(s.match(/₹(\d+)/)?.[1]);
+          price[`${a}>${b}`] = p;
+          const n = box.querySelectorAll("li").length;
+          legs[n] = (legs[n] ?? 0) + 1;
+          if (![10, 20, 30, 40, 50].includes(p) || /NaN|undefined|null| 0 stop|about 0 min/.test(s)) bad.push(`${a} to ${b}: ${s.slice(0, 80)}`);
+        }
+        for (const k in price) { const [a, b] = k.split(">"); if (price[k] !== price[`${b}>${a}`]) bad.push(`${k} costs ${price[k]} one way, ${price[`${b}>${a}`]} back`); }
+        return { bad, trips: Object.keys(price).length, legs };
+      });
+      assert.deepEqual(r.bad.slice(0, 6), []);
+      return `${r.trips} trips, by number of trains taken ${JSON.stringify(r.legs)}`;
+    });
+    await check("ticket: unopened stations can't be chosen", async () => {
+      const off = await page.$$eval("#from option:disabled", (o) => o.map((x) => x.textContent));
+      assert.ok(off.length > 0 && off.every((t) => /not open yet/.test(t)));
+      return `${off.length} stations`;
+    });
+    await check("ticket: swap, and a trip over all three lines", async () => {
+      await page.selectOption("#from", "chennai-international-airport");
+      await page.selectOption("#to", "poonamallee-bypass");
+      const go = await text(page, "#fare");
+      await page.click("#swap");
+      assert.notEqual(await text(page, "#fare"), go);
+      await shot(page, "three-lines");
+      await layout(page);
+    });
+    await check("map: every station opens its card", async () => {
+      const list = await page.evaluate(() => {
+        const n = [...window.__metro.tables].flatMap((t) => t.line.stations.map((s) => ({ id: s.id, name: s.name, stop: s.stop, x: s.x, z: s.z })));
+        const xs = n.map((s) => s.x), zs = n.map((s) => s.z);
+        const r = document.querySelector("#mini").getBoundingClientRect();
+        const b = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+        const k = Math.min((r.width - 32) / (b[1] - b[0]), (r.height - 32) / (b[3] - b[2]));
+        return n.map((s) => ({ ...s, px: r.x + r.width / 2 + (s.x - (b[0] + b[1]) / 2) * k, py: r.y + r.height / 2 + (s.z - (b[2] + b[3]) / 2) * k }));
+      });
+      const bad = [];
+      for (const s of list) {
+        await page.mouse.click(s.px, s.py);
+        const c = await text(page, "#card");
+        if (!c.includes(s.name)) bad.push(`${s.name} opened ${c.split("\n").slice(0, 3).join(" ")}`);
+        else if (s.stop ? !/Next trains[\s\S]*\d/.test(c) : !/Not open yet/.test(c)) bad.push(`${s.name}: ${c.replace(/\n+/g, " ").slice(0, 120)}`);
+      }
+      assert.deepEqual(bad.slice(0, 5), []);
+      return `${list.length} stations`;
+    });
+    await check("station card: ticket to and from here", async () => {
+      await page.click('#card [data-act="close"]');
+      await page.click("#whole");
+      await page.waitForTimeout(3300);
+      const b = await page.locator("#labels div", { hasText: /^Central$/ }).boundingBox();
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      assert.match(await text(page, "#card"), /Central/);
+      await page.click('#card [data-act="to"]');
+      assert.equal(await page.inputValue("#to"), "central");
+      await shot(page, "station-card");
+      await layout(page);
+    });
+    await check("no page errors", () => assert.deepEqual(page.errors, []));
+    await page.close();
+  },
+
+  async trains() {
+    const page = await open("t=12:00&q=medium", DESK);
+    for (const line of ["blue", "green", "yellow"])
+      await check(`whole city: tap a ${line} train`, async () => {
+        const s = await trainSpot(page, `(v) => v.state.line.id === "${line}"`);
+        assert.ok(s, "a train is in view");
+        await page.mouse.click(s.x, s.y);
+        const c = await text(page, "#card");
+        assert.match(c, new RegExp(`${line} line train`, "i"));
+        assert.match(c, /Next stop[\s\S]*min/);
+        if (line === "blue") await shot(page, "train-card-city");
+        await layout(page);
+        await page.keyboard.press("Escape");
+      });
+    await check("next train goes through all running trains", async () => {
+      const s = await trainSpot(page, "() => true");
+      await page.mouse.click(s.x, s.y);
+      const seen = new Set();
+      const bad = [];
+      for (let i = 0; i < 33; i++) {
+        await page.click('#card [data-act="next"]');
+        const c = await text(page, "#card");
+        seen.add(c.split("\n")[0]);
+        if (/NaN|undefined|-\d+ min/.test(c)) bad.push(c);
+      }
+      assert.deepEqual(bad, []);
+      assert.equal(seen.size, 33);
+    });
+    await check("follow: camera stays with the train at 10x", async () => {
+      await page.click('[data-speed="10"]');
+      await page.waitForTimeout(5000);
+      const off = await page.evaluate(() => { const { view } = window.__metro; return Math.hypot(view.target.x - view.train.centre.x, view.target.z - view.train.centre.z); });
+      assert.ok(off < 15, `${off.toFixed(0)} m off`);
+      await shot(page, "follow-10x");
+    });
+    await check("card counts down, train stops at a station with doors open", async () => {
+      await page.click('[data-speed="10"]');
+      await until(page, () => /Stopped at/.test(document.querySelector("#card").innerText), null, { timeout: 30_000 });
+      await until(page, () => window.__metro.view.train.state.door > 0.9);
+      await until(page, () => /Moving/.test(document.querySelector("#card").innerText));
+    });
+    await check("cab view and back out", async () => {
+      await page.click('#card [data-act="cab"]');
+      await page.waitForTimeout(600);
+      assert.equal((await cam(page)).mode, "cab");
+      await shot(page, "cab");
+      await page.click('#card [data-act="release"]');
+      const c = await cam(page);
+      assert.equal(c.mode, "free");
+      assert.ok(c.y > 20, "camera is above the street");
+      await page.click('#card [data-act="follow"]');
+      assert.equal((await cam(page)).mode, "follow");
+      await page.click('#card [data-act="close"]');
+      assert.equal(await page.isVisible("#card"), false);
+      assert.equal((await cam(page)).mode, "free");
+    });
+    await check("train card through a turnaround at 60x", async () => {
+      await page.click("#whole");
+      await page.waitForTimeout(3300);
+      const s = await trainSpot(page, `(v) => v.state.line.id === "yellow" && v.state.endIn < 400`);
+      const any = s ?? (await trainSpot(page, "(v) => v.state.endIn < 900"));
+      assert.ok(any, "a train near its last stop");
+      await page.mouse.click(any.x, any.y);
+      const was = await text(page, "#card h2");
+      await page.click('[data-speed="60"]');
+      const said = new Set();
+      for (let i = 0; i < 70 && (await text(page, "#card h2")) === was; i++) {
+        said.add((await text(page, "#card")).match(/Turning|Stopped|Moving/)?.[0]);
+        await page.waitForTimeout(250);
+      }
+      const now = await text(page, "#card h2");
+      assert.equal(now, was.split(" to ").reverse().join(" to "));
+      return `${was}, then ${now}`;
+    });
+    await check("no page errors", () => assert.deepEqual(page.errors, []));
+    await page.close();
+  },
+
+  async hours() {
+    let page = await open("q=low", DESK, at("13:30"));
+    await check("opens live at the real time in service hours", async () => {
+      assert.match(await text(page, "#clock"), /1:30 PM\s+Now/);
+      assert.ok(Number(await text(page, "#total")) > 25);
+      assert.equal(await page.isVisible("#closed"), false);
+      await layout(page);
+      return `${await text(page, "#total")} trains`;
+    });
+    await page.close();
+    page = await open("q=low", DESK, at("02:00"));
+    await check("closed at 2 AM: banner, no trains, station card says so", async () => {
+      assert.ok(await page.isVisible("#closed"));
+      assert.equal(await text(page, "#total"), "0");
+      await shot(page, "closed");
+      await layout(page);
+      const b = await page.locator("#labels div", { hasText: /^Central$/ }).boundingBox();
+      await page.mouse.click(b.x + 10, b.y + 8);
+      assert.match(await text(page, "#card"), /No trains now/);
+      await layout(page);
+      await page.click("#preview");
+      await until(page, () => Number(document.querySelector("#total").textContent) > 25);
+      await page.click("#live");
+      await until(page, () => !document.querySelector("#closed").hidden);
+    });
+    await page.close();
+    for (const [t, what] of [["04:58", "first trains"], ["23:05", "last trains"]]) {
+      page = await open(`t=${t}&q=low`, DESK);
+      await check(`${what}: from ${t} at 60x`, async () => {
+        const seen = [];
+        if (t === "23:05") {
+          const s = await trainSpot(page, "() => true");
+          await page.mouse.click(s.x, s.y);
+        }
+        await page.click('[data-speed="60"]');
+        for (let i = 0; i < 130; i++) {
+          const r = await page.evaluate(() => [document.querySelector("#clock time").textContent, Number(document.querySelector("#total").textContent), !document.querySelector("#closed").hidden, !document.querySelector("#card").hidden]);
+          if (r[1] === 0 && !r[2]) r.push("no trains, no banner");
+          if (seen.at(-1)?.[1] !== r[1] || seen.at(-1)?.[2] !== r[2]) seen.push(r);
+          await page.waitForTimeout(500);
+          if (t === "23:05" && r[2]) break;
+          if (t === "04:58" && i > 25) break;
+        }
+        const line = seen.map((r) => `${r[0]} ${r[1]}${r[2] ? " closed" : ""}${r[4] ? " NOTHING SHOWN" : ""}`).join(", ");
+        await shot(page, what.replace(" ", "-"));
+        assert.ok(!/NaN|NOTHING/.test(line), line);
+        if (t === "23:05") assert.match(line, / 0 closed$/);
+        return line;
+      });
+      await check(`${what}: no page errors`, () => assert.deepEqual(page.errors, []));
+      await page.close();
+    }
+    await check("no connection: a clear message", async () => {
+      const p = await browser.newPage(DESK);
+      await p.route("**/data/metro.json", (r) => r.abort());
+      await p.goto(`http://localhost:${port}/`);
+      await p.waitForFunction(() => /could not load/.test(document.querySelector("#loading").innerText), null, { timeout: 10_000 });
+      await shot(p, "offline");
+      await p.close();
+    });
+  },
+
+  async view() {
+    const page = await open("t=12:00&at=alandur&q=high", DESK);
+    await check("mouse: drag moves, wheel zooms, right-drag turns", async () => {
+      const a = await cam(page);
+      await page.mouse.move(760, 420); await page.mouse.down(); await page.mouse.move(900, 500, { steps: 8 }); await page.mouse.up();
+      await page.waitForTimeout(500);
+      const b = await cam(page);
+      assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 10, "moved");
+      assert.equal(await page.isVisible("#card"), false, "a drag must not open a card");
+      await page.mouse.wheel(0, 600); await page.waitForTimeout(700);
+      const c = await cam(page);
+      assert.ok(c.range > b.range * 1.05, "zoomed out");
+      await page.mouse.down({ button: "right" }); await page.mouse.move(700, 460, { steps: 8 }); await page.mouse.up({ button: "right" });
+      await page.waitForTimeout(500);
+      const d = await cam(page);
+      assert.ok(Math.abs(d.range - c.range) < c.range * 0.1 && Math.hypot(d.x - c.x, d.z - c.z) > 10, "turned");
+    });
+    await check("zoom all the way in and out", async () => {
+      for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -600);
+      await page.waitForTimeout(900);
+      const near = await cam(page);
+      await shot(page, "zoom-in");
+      for (let i = 0; i < 140; i++) await page.mouse.wheel(0, 600);
+      await page.waitForTimeout(900);
+      const far = await cam(page);
+      await shot(page, "zoom-out");
+      assert.ok(near.y > 1 && Number.isFinite(far.y));
+      return `from ${near.range.toFixed(0)} m to ${(far.range / 1000).toFixed(0)} km`;
+    });
+    await check("light buttons change the picture", async () => {
+      await page.evaluate(() => { const m = window.__metro; m.view.flyTo(0, 0, 0, 600); });
+      await page.waitForTimeout(3300);
+      const size = new Map();
+      for (const [n, l] of [["morning", "7"], ["noon", "12"], ["dusk", "18"], ["night", "22"]]) {
+        await page.click(`[data-light="${l}"]`);
+        await page.waitForTimeout(1500);
+        assert.equal(await page.getAttribute(`[data-light="${l}"]`, "aria-pressed"), "true");
+        size.set((await shot(page, `light-${n}`)).toString("base64").slice(2000, 6000), n);
+      }
+      assert.equal(size.size, 4);
+      await page.click('[data-light="clock"]');
+    });
+    await check("rain, traffic and labels switch on and off", async () => {
+      const state = () => page.evaluate(() => ({ rain: window.__metro.env.rain, names: [...document.querySelectorAll("#labels div")].filter((e) => !e.hidden).length }));
+      await page.click("#rain"); await page.waitForTimeout(2500);
+      assert.ok((await state()).rain > 0.9);
+      await page.click("#rain"); await page.waitForTimeout(2500);
+      assert.ok((await state()).rain < 0.1);
+      assert.ok((await state()).names > 0);
+      await page.click("#names"); await page.waitForTimeout(200);
+      assert.equal((await state()).names, 0);
+      await page.click("#names");
+      await page.click("#traffic"); await page.waitForTimeout(200); await page.click("#traffic");
+    });
+    await check("each quality level draws", async () => {
+      for (const q of ["low", "medium", "high"]) { await page.selectOption("#quality", q); await page.waitForTimeout(900); await shot(page, `quality-${q}`); }
+    });
+    await check("keyboard only: reach and use the buttons", async () => {
+      await page.focus("#from");
+      const seen = [];
+      for (let i = 0; i < 26; i++) { await page.keyboard.press("Tab"); seen.push(await page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim().slice(0, 14))); }
+      for (const id of ["swap", "to", "whole", "live", "pause", "rain", "quality"]) assert.ok(seen.includes(id), `${id} not reached: ${seen}`);
+      await page.focus("#pause"); await page.keyboard.press("Enter");
+      assert.equal(await page.getAttribute("#pause", "aria-pressed").then(() => page.waitForTimeout(400)).then(() => page.getAttribute("#pause", "aria-pressed")), "true");
+    });
+    for (const [w, h] of [[1920, 1080], [1280, 720], [1100, 700], [1024, 768], [900, 640]])
+      await check(`window ${w}x${h}: nothing overlaps, card open too`, async () => {
+        await page.setViewportSize({ width: w, height: h });
+        await page.evaluate(() => { const m = window.__metro; m.select({ train: m.trains.views.find((v) => v.state.running).state }); });
+        await page.waitForTimeout(500);
+        await shot(page, `window-${w}`);
+        await layout(page);
+        await page.keyboard.press("Escape");
+        await layout(page);
+      });
+    await check("no page errors", () => assert.deepEqual(page.errors, []));
+    await page.close();
+  },
+
+  async phone() {
+    let page = await open("t=12:00", PHONE);
+    await check("phone: tap a train on the city view", async () => {
+      const s = await trainSpot(page, "() => true");
+      await page.touchscreen.tap(s.x, s.y);
+      assert.match(await text(page, "#card"), /Next stop[\s\S]*min/);
+      await layout(page);
+      await page.tap('#card [data-act="follow"]');
+      await page.waitForTimeout(3300);
+      await shot(page, "phone-follow");
+      const top = await page.evaluate(() => { const { view } = window.__metro; const p = view.train.centre.clone().project(view.camera); return [((1 - p.y) / 2) * innerHeight, document.querySelector("#card").getBoundingClientRect().top]; });
+      assert.ok(top[0] < top[1], `the train is behind the card (${top.map(Math.round)})`);
+    });
+    await check("phone: cab view", async () => {
+      await page.tap('#card [data-act="cab"]');
+      await page.waitForTimeout(700);
+      await shot(page, "phone-cab");
+      await page.tap('#card [data-act="close"]');
+      assert.equal(await page.isVisible("#card"), false);
+    });
+    await check("phone: tabs open, switch and close", async () => {
+      for (const t of ["ticket", "map", "view"]) { await page.tap(`#tabs [data-tab="${t}"]`); await page.waitForTimeout(300); assert.ok(await page.isVisible(`#${t}`)); await layout(page); await shot(page, `phone-${t}`); }
+      await page.tap('#tabs [data-tab="view"]');
+      assert.equal(await page.isVisible("#view"), false);
+    });
+    await check("phone: a station on the map, then its ticket", async () => {
+      await page.tap('#tabs [data-tab="map"]');
+      await page.waitForTimeout(300);
+      const b = await page.locator("#mini").boundingBox();
+      let hit = "";
+      for (let y = 20; y < b.height && !hit; y += 14) for (let x = 20; x < b.width && !hit; x += 14) {
+        if (!(await page.isVisible("#mini"))) hit = await text(page, "#card");
+        else await page.touchscreen.tap(b.x + x, b.y + y);
+      }
+      assert.match(await text(page, "#card"), /Next trains|Not open yet/);
+      await layout(page);
+      await shot(page, "phone-station");
+      const from = page.locator('#card [data-act="from"]');
+      if (await from.count()) { await from.tap(); assert.ok(await page.isVisible("#ticket")); }
+    });
+    await check("phone: one finger moves, two fingers zoom", async () => {
+      await page.evaluate(() => { document.body.dataset.tab = "none"; window.__metro.select(null); });
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+      await page.waitForTimeout(3000);
+      const a = await cam(page);
+      await touch("touchStart", [[200, 400]]);
+      for (let i = 1; i <= 8; i++) await touch("touchMove", [[200 - i * 10, 400 + i * 6]]);
+      await touch("touchEnd", []);
+      await page.waitForTimeout(600);
+      const b = await cam(page);
+      assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > a.range * 0.02, "moved");
+      await touch("touchStart", [[180, 400], [210, 400]]);
+      for (let i = 1; i <= 10; i++) await touch("touchMove", [[180 - i * 10, 400], [210 + i * 10, 400]]);
+      await touch("touchEnd", []);
+      await page.waitForTimeout(600);
+      const c = await cam(page);
+      assert.ok(c.range < b.range * 0.7, `pinch zooms in (${b.range.toFixed(0)} to ${c.range.toFixed(0)})`);
+      assert.equal(await page.isVisible("#card"), false);
+    });
+    await check("phone: no page errors", () => assert.deepEqual(page.errors, []));
+    await page.close();
+    for (const [name, w, h] of [["small phone", 320, 568], ["phone on its side", 844, 390], ["tablet", 768, 1024]]) {
+      page = await open("t=02:00&q=low", { ...PHONE, viewport: { width: w, height: h } });
+      await check(`${name} ${w}x${h}: closed banner, every tab and a card fit`, async () => {
+        const slug = name.replaceAll(" ", "-");
+        const bad = [];
+        const look = (what) => layout(page).catch((e) => bad.push(`${what}: ${e.message.match(/'[^']+'/g)?.join(" ")}`));
+        await shot(page, `${slug}-closed`);
+        await look("closed");
+        for (const t of ["ticket", "map", "view"]) { await page.tap(`#tabs [data-tab="${t}"]`); await page.waitForTimeout(250); await shot(page, `${slug}-${t}`); await look(t); }
+        await page.evaluate(() => window.__metro.select({ station: "alandur" }));
+        await look("station");
+        await page.tap('#card [data-act="close"]');
+        await page.tap("#preview");
+        await page.waitForTimeout(400);
+        await page.evaluate(() => { const m = window.__metro; m.select({ train: m.trains.views.find((v) => v.state.running).state }); });
+        await page.waitForTimeout(200);
+        await shot(page, `${slug}-train`);
+        await look("train");
+        assert.deepEqual(bad, []);
+      });
+      await page.close();
+    }
+  },
+};
+
+const only = process.argv[2];
+await Promise.all(Object.entries(groups).filter(([n]) => !only || n === only).map(([n, g]) => g().catch((e) => { failed++; console.log(`FAIL  ${n} stopped: ${e.message.slice(0, 400)}`); })));
+await browser.close();
+await server.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

@@ -110,6 +110,7 @@ async function start() {
     labels: (on) => (labels.enabled = on),
     quality: setQuality,
     eye: () => ({ x: view.camera.position.x, z: view.camera.position.z, fx: env.focus.x, fz: env.focus.z }),
+    lift: (px) => (view.lift = px),
     watching: () => (view.mode === "free" ? null : (view.train?.state ?? null)),
   }, quality);
   setQuality(quality);

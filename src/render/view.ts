@@ -13,6 +13,9 @@ export class View {
   train: TrainView | null = null;
   /** Called when the view jumps instead of moving. */
   onCut = () => {};
+  /** Pixels to move the picture up, so a sheet at the bottom of a phone does not cover what is being watched. */
+  lift = 0;
+  private lifted = 0;
   private readonly controls: MapControls;
   private flight: { from: Vector3; to: Vector3; eyeFrom: Vector3; eyeTo: Vector3; t: number; time: number } | null = null;
   private readonly was = new Vector3();
@@ -96,7 +99,8 @@ export class View {
     this.camera.aspect = aspect;
     // Phones held upright see a wider slice.
     this.camera.fov = aspect < 0.8 ? 58 : 45;
-    this.camera.updateProjectionMatrix();
+    // Sets the projection too.
+    this.camera.setViewOffset(innerWidth, innerHeight, 0, this.lifted, innerWidth, innerHeight);
   }
 
   update(dt: number, env: Env): void {
@@ -134,6 +138,11 @@ export class View {
       if (camera.position.y < 1.6) camera.position.y = 1.6;
       env.focus.set(controls.target.x, 0, controls.target.z);
       env.range = camera.position.distanceTo(controls.target);
+    }
+    if (Math.abs(this.lift - this.lifted) > 0.5) {
+      this.lifted += (this.lift - this.lifted) * Math.min(1, dt * 8);
+      if (Math.abs(this.lift - this.lifted) <= 0.5) this.lifted = this.lift;
+      camera.setViewOffset(innerWidth, innerHeight, 0, this.lifted, innerWidth, innerHeight);
     }
     camera.updateMatrixWorld();
     env.altitude = Math.max(0, camera.position.y);

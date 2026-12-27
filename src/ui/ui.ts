@@ -23,6 +23,8 @@ export interface Actions {
   /** Camera position and focus, for the map. */
   eye(): { x: number; z: number; fx: number; fz: number };
   watching(): TrainState | null;
+  /** Move the picture up by this many pixels. */
+  lift(px: number): void;
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -55,6 +57,9 @@ export class Ui {
         this.bounds.z0 = Math.min(this.bounds.z0, s.z);
         this.bounds.z1 = Math.max(this.bounds.z1, s.z);
       }
+    // The credits wrap on narrow screens, so the tabs sit on their real height.
+    const foot = $("#credits");
+    new ResizeObserver(() => document.documentElement.style.setProperty("--foot", `${foot.offsetHeight}px`)).observe(foot);
     this.wireTicket();
     this.wireControls(quality);
     this.wireMap();
@@ -332,10 +337,20 @@ export class Ui {
     c.restore();
   }
 
+  /** How far the open sheet pushes the middle of the free view up, in pixels. Zero where panels sit at the sides. */
+  private lift(): number {
+    if (!$("#tabs").offsetHeight) return 0;
+    const sheet = this.card.hidden ? ["#ticket", "#map", "#view"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
+    if (!sheet) return 0;
+    const middle = ($("#top").getBoundingClientRect().bottom + sheet.getBoundingClientRect().top) / 2;
+    return Math.max(0, innerHeight / 2 - middle);
+  }
+
   update(dt: number): void {
     this.sinceText += dt;
     if (this.sinceText < 0.25) return;
     this.sinceText = 0;
+    this.act.lift(this.lift());
     const s = this.clock.time;
     const hour = Math.floor(s / 3600);
     $("#clock time").textContent = `${hour % 12 || 12}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
