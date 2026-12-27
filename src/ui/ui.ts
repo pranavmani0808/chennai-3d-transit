@@ -29,6 +29,12 @@ export interface Actions {
   /** Camera position and focus, for the map. */
   eye(): { x: number; z: number; fx: number; fz: number };
   watching(): TrainState | null;
+  /** Stand in the 3D hall of an underground station, on the platform for trains in this direction. */
+  hall(s: Station, dir: 1 | -1): void;
+  /** The part of the screen the panels leave free, for the hall. */
+  room(r: Room): void;
+  /** What the boards over the two platforms say. */
+  boards(lines: { to: string; platform: number | null; times: string }[]): void;
   /** Move the picture up by this many pixels. */
   lift(px: number): void;
 }
@@ -54,6 +60,10 @@ export class Ui {
   private below: Station[] | null = null;
   private readonly cut = new Inside(document.querySelector<SVGSVGElement>("#inside svg")!);
   private drawn = "";
+  /** Stations open in 3D unless the person asked for the flat drawing. */
+  private flat = false;
+  /** The platform being looked at. */
+  private spot: { s: Station; dir: 1 | -1 } | null = null;
   /** Where the person said they are. */
   private start: string | null = null;
   /** The station nearest the person, if they shared where they are. */
@@ -293,15 +303,32 @@ export class Ui {
     if (p) this.fillCard();
   }
 
-  /** True while a station drawing covers the city, so the city needn't be drawn. */
-  get inside(): boolean {
-    return !!this.below;
+  /** Set while a station covers the city, so the city needn't be drawn. */
+  get inside(): "flat" | "hall" | null {
+    return this.below && (this.flat ? "flat" : "hall");
+  }
+
+  private stops(): Station[] {
+    return this.below!.filter((s) => s.underground && s.stop).sort((a, b) => b.rail - a.rail);
+  }
+
+  private standAt(s: Station, dir: 1 | -1) {
+    this.spot = { s, dir };
+    if (!this.flat) this.act.hall(s, dir);
+    this.sinceText = 1;
   }
 
   private goInside(here: Station[] | null) {
     this.below = here;
+    this.spot = null;
     document.body.classList.toggle("inside", !!here);
     $("#inside").hidden = !here;
+    $("#inside").classList.toggle("flat", this.flat);
+    $("#flat").textContent = this.flat ? "3D view" : "2D view";
+    if (here) {
+      const [s] = this.stops();
+      this.standAt(s, terminus(s, 1) === s ? -1 : 1);
+    }
     this.drawn = "";
     this.sinceText = 1;
   }
@@ -321,12 +348,70 @@ export class Ui {
     const key = room && JSON.stringify([this.below[0].id, room, innerWidth, innerHeight]);
     if (room && key && key !== this.drawn) {
       this.drawn = key;
-      this.cut.draw(this.below, room, short, h);
-      $("#back").style.cssText = `top:${room.y + 4}px;right:${innerWidth - room.x - room.w + 8}px`;
+      const acts = $("#inside-acts");
+      const list = $("#platforms");
+      acts.style.cssText = `top:${room.y + 4}px;right:${innerWidth - room.x - room.w + 8}px`;
+      list.style.cssText = `left:${room.x + 8}px;width:${room.w - 16}px;bottom:${innerHeight - room.y - room.h + 8}px`;
+      if (this.flat) this.cut.draw(this.below, room, short, h);
+      else {
+        const top = acts.offsetHeight + 8;
+        this.act.room({ ...room, y: room.y + top, h: Math.max(60, room.h - top - list.offsetHeight - 16) });
+      }
     }
     const hour = this.clock.time / 3600;
     $("#inside").classList.toggle("night", hour < 6 || hour > 18.4);
-    this.cut.boards((s, to) => this.nextTimes(s, to, innerWidth < 360 ? 1 : innerWidth < 500 ? 2 : 3) || "No trains now");
+    if (this.flat) return this.cut.boards((s, to) => this.nextTimes(s, to, innerWidth < 360 ? 1 : innerWidth < 500 ? 2 : 3) || "No trains now");
+    const rows = this.stops().flatMap((s) => ([1, -1] as const).map((dir) => ({ s, dir, to: this.towards(s, dir) })));
+    const html = rows.map(({ s, dir, to }) => {
+      const on = this.spot!.s === s && this.spot!.dir === dir;
+      return `<button type="button" data-line="${s.line.id}" data-dir="${dir}" aria-pressed="${on}" style="--c:${s.line.colour}"><b>${h(to)}</b><span>${this.doing(s, dir)}</span></button>`;
+    }).join("");
+    const box = $("#platforms");
+    if (box.dataset.html !== html) {
+      const held = document.activeElement?.parentElement === box ? [...box.children].indexOf(document.activeElement!) : -1;
+      box.dataset.html = html;
+      // Changing the words only, so a tap in progress still counts.
+      if (box.children.length !== rows.length) box.innerHTML = html;
+      else {
+        const next = document.createElement("div");
+        next.innerHTML = html;
+        [...box.children].forEach((b, i) => {
+          const n = next.children[i] as HTMLElement;
+          for (const a of n.attributes) b.setAttribute(a.name, a.value);
+          [...b.children].forEach((c, k) => c.textContent !== n.children[k].textContent && (c.textContent = n.children[k].textContent));
+        });
+      }
+      if (held >= 0) (box.children[held] as HTMLElement).focus();
+    }
+    const tall = `${box.offsetHeight}`;
+    if (box.dataset.tall !== tall) {
+      box.dataset.tall = tall;
+      this.drawn = "";
+      this.sinceText = 1;
+    }
+    const { s } = this.spot!;
+    this.act.boards(([1, -1] as const).map((dir) => {
+      const times = terminus(s, dir) === s ? "" : this.nextTimes(s, terminus(s, dir));
+      return { to: terminus(s, dir) === s ? "Trains end here" : `To ${short(terminus(s, dir).name)}`, platform: platformOf(s, dir), times: times ? `Next: ${times}` : "" };
+    }));
+  }
+
+  private towards(s: Station, dir: 1 | -1): string {
+    if (terminus(s, dir) === s) return "Trains end here";
+    const n = platformOf(s, dir);
+    return `${n ? `Platform ${n} to` : "To"} ${short(terminus(s, dir).name)}`;
+  }
+
+  /** What is happening at a platform now, in a few words. */
+  private doing(s: Station, dir: 1 | -1): string {
+    const t = this.tables.find((x) => x.line === s.line)!.trains.filter((x) => x.running && x.dir === dir && Math.abs(x.d - s.d) < 700).sort((a, b) => Math.abs(a.d - s.d) - Math.abs(b.d - s.d))[0];
+    const past = t ? (t.d - s.d) * dir : 0;
+    if (t && Math.abs(past) < 1 && t.phase !== "moving") return t.door > 0.9 ? "Doors open, get on or off" : "At the platform, doors closed";
+    if (t && past < 0 && t.next === s && t.nextIn < 40) return "Train arriving";
+    if (t && past > 0 && past < 160 && t.phase === "moving") return "Train leaving";
+    if (terminus(s, dir) === s) return "Waiting for a train";
+    const next = this.nextTimes(s, terminus(s, dir), 1);
+    return next ? (next === "now" ? "Train due now" : `Next train in ${next}`) : "No trains now";
   }
 
   /** Such as "now, 6, 12 min", or nothing when no train is due. */
@@ -451,6 +536,16 @@ export class Ui {
       this.act.wholeCity();
     };
     $("#back").onclick = () => this.goInside(null);
+    // A press on a button is not the start of a look around.
+    for (const id of ["#inside-acts", "#platforms"]) $(id).addEventListener("pointerdown", (e) => e.stopPropagation());
+    $("#flat").onclick = () => {
+      this.flat = !this.flat;
+      this.goInside(this.below);
+    };
+    $("#platforms").onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>("button");
+      if (b) this.standAt(this.stops().find((s) => s.line.id === b.dataset.line)!, Number(b.dataset.dir) as 1 | -1);
+    };
   }
 
   private scale(w: number, ht: number) {
@@ -533,7 +628,7 @@ export class Ui {
   }
 
   update(dt: number): void {
-    if (this.below) this.cut.move(this.tables);
+    if (this.inside === "flat") this.cut.move(this.tables);
     this.sinceText += dt;
     if (this.sinceText < 0.25) return;
     this.sinceText = 0;

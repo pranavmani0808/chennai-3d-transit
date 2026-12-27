@@ -51,7 +51,7 @@ const at = (hhmm) => (page) =>
 /** Panels that overlap each other or leave the screen, and page errors. */
 const layout = async (page) => {
   const bad = await page.evaluate(() => {
-    const all = [...document.querySelectorAll(".glass, #credits, #open button")].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    const all = [...document.querySelectorAll(".glass, #credits, #open button, #inside button")].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
     const out = [];
     for (const [id, r] of all) if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${id} leaves the screen`);
     all.forEach(([a, r], i) => all.slice(i + 1).forEach(([b, s]) => {
@@ -621,7 +621,7 @@ groups.under = async () => {
     /** Every board and train row is clear of the panels and inside the screen. */
     const clear = async () => {
       const bad = await page.evaluate(() => {
-        const panels = [...document.querySelectorAll(".glass, #open button, #back")].filter((e) => e.offsetWidth && getComputedStyle(e).visibility === "visible").map((e) => [e.id || e.textContent, e.getBoundingClientRect()]);
+        const panels = [...document.querySelectorAll(".glass, #open button, #inside-acts button")].filter((e) => e.offsetWidth && getComputedStyle(e).visibility === "visible").map((e) => [e.id || e.textContent, e.getBoundingClientRect()]);
         const out = [];
         for (const e of document.querySelectorAll("#inside .board, #inside .platform, #inside .soft, #inside .sign")) {
           const r = e.getBoundingClientRect();
@@ -636,7 +636,57 @@ groups.under = async () => {
       assert.deepEqual(bad, []);
       await layout(page);
     };
-    await check(`${kind}: opens a station cut open, trains arrive, open their doors and leave`, async () => {
+    await check(`${kind}: opens in 3D; a train arrives, people get off and on, and it leaves`, async () => {
+      assert.ok(await go("nandanam"));
+      await page.waitForTimeout(500);
+      await layout(page);
+      const now = () => page.evaluate(() => {
+        const { hall, tables } = window.__metro;
+        const count = (d) => hall.crowd.people.filter((p) => p.side === 0 && p.doing === d).length;
+        const say = document.querySelector('#platforms [aria-pressed="true"] span').textContent;
+        const s = window.__metro.tables.flatMap((t) => t.line.stations).find((s) => s.id === "nandanam");
+        const t = tables.find((t) => t.line === s.line).trains.find((t) => t.running && t.dir === 1 && Math.abs(t.d - s.d) < 1);
+        return { say, waiting: count("waiting"), boarding: count("boarding"), leaving: count("leaving"), door: t?.door ?? 0, z: hall.crowd.people.filter((p) => !p.hidden && Math.abs(p.z) < 3.6 && p.side === 0).length };
+      });
+      const seen = { said: [], off: 0, on: 0, before: 0, through: 0 };
+      await page.evaluate(() => window.__metro.clock.setSpeed(10));
+      const want = ["Train arriving", "Doors open, get on or off", "Train leaving", "Next train in"];
+      for (let i = 0; i < 900 && !(seen.said.length === 4 && seen.off); i++) {
+        const n = await now();
+        const w = want[seen.said.length];
+        if (w && n.say.startsWith(w)) {
+          seen.said.push(w);
+          if (w.startsWith("Doors")) { await page.evaluate(() => window.__metro.clock.setSpeed(1)); await page.waitForTimeout(kind === "laptop" ? 7000 : 2500); await shot(page, `hall-${slug}`); await page.evaluate(() => window.__metro.clock.setSpeed(10)); }
+        }
+        if (seen.said.length < 2) seen.before = Math.max(seen.before, n.waiting);
+        seen.off = Math.max(seen.off, n.leaving); seen.on = Math.max(seen.on, n.boarding);
+        if (n.z && n.door < 0.3) seen.through++;
+        await page.waitForTimeout(40);
+      }
+      assert.deepEqual(seen.said, want);
+      assert.ok(seen.before > 8 && seen.off > 8 && seen.on > 8, JSON.stringify(seen));
+      assert.equal(seen.through, 0, "nobody walks through closed doors");
+      return `${seen.before} waiting, ${seen.on} got on, ${seen.off} got off`;
+    });
+    await check(`${kind}: look around inside, change platform, and stay in the hall`, async () => {
+      const eye = () => page.evaluate(() => { const { hall } = window.__metro; const s = window.__metro.tables.flatMap((t) => t.line.stations).find((s) => s.id === "nandanam"); const p = hall.camera.position; return { x: p.x, y: p.y - s.rail, z: p.z, far: Math.hypot(p.x - s.x, p.z - s.z) }; });
+      const a = await eye();
+      const [x, y] = await page.evaluate(() => { const l = document.querySelector("#platforms").getBoundingClientRect(), t = document.querySelector("#back").getBoundingClientRect(); return [(l.left + l.right) / 2, (t.bottom + l.top) / 2]; });
+      for (let k = 0; k < 6; k++) { await page.mouse.move(x, y); await page.mouse.down(); for (let i = 1; i <= 5; i++) await page.mouse.move(x + i * 24, y + (k % 2 ? 1 : -1) * i * 20); await page.mouse.up(); await page.waitForTimeout(80); }
+      for (let i = 0; i < 15; i++) await page.mouse.wheel(0, 400);
+      await page.waitForTimeout(700);
+      const b = await eye();
+      assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 2, "the view moved");
+      assert.ok(b.y > 1.5 && b.y < 7 && b.far < 60, `left the hall: ${JSON.stringify(b)}`);
+      await page.click('#platforms [data-dir="-1"]');
+      await page.waitForTimeout(1800);
+      assert.equal(await page.getAttribute('#platforms [data-dir="-1"]', "aria-pressed"), "true");
+      await shot(page, `hall-other-${slug}`);
+      await page.click("#flat");
+      assert.ok(await page.isVisible("#inside svg"));
+      await page.evaluate(() => window.__metro.clock.setSpeed(1));
+    });
+    await check(`${kind}: flat view shows a station cut open, trains arrive, open their doors and leave`, async () => {
       assert.ok(await go("nandanam"));
       assert.match(await page.textContent("#inside svg"), /To Airport[\s\S]*To Wimco Nagar Depot[\s\S]*not the exact layout/);
       await clear();
@@ -681,6 +731,13 @@ groups.under = async () => {
       await page.waitForTimeout(200);
       const held = await drawn(); await page.waitForTimeout(300);
       assert.equal(await drawn(), held, "the hidden city is not drawn");
+      await page.click("#flat");
+      await page.waitForTimeout(600);
+      assert.equal(await page.locator("#platforms button").count(), 4);
+      await layout(page);
+      await page.click('#platforms [data-line="green"][data-dir="-1"]');
+      await page.waitForTimeout(700);
+      await shot(page, `hall-central-${slug}`);
       await page.click('#card [data-act="to"]');
       assert.equal(await page.inputValue("#to"), "central");
       await page.click("#ticket-close");
@@ -690,7 +747,7 @@ groups.under = async () => {
     if (kind === "laptop") await check("only the underground stations open this view", async () => {
       const ids = await page.evaluate(() => window.__metro.tables.flatMap((t) => t.line.stations.map((s) => [s.id, s.underground && s.stop])));
       const wrong = [];
-      for (const [id, below] of ids) { if ((await go(id)) !== below) wrong.push(id); if (below) await clear(); }
+      for (const [id, below] of ids) { if ((await go(id)) !== below) wrong.push(id); if (below) await layout(page); }
       assert.deepEqual(wrong, []);
       await page.click("#whole");
       assert.equal(await page.isVisible("#inside"), false);

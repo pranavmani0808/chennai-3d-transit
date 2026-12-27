@@ -26,9 +26,10 @@ function pinchCityOnly(dom: HTMLElement, speed: number) {
     if (e.type === "gesturestart") last = 1;
     const by = Math.log(e.scale / last);
     last = e.scale;
-    if (e.target !== dom || navigator.maxTouchPoints || !by) return;
+    const at = e.target as Element;
+    if ((at !== dom && at.id !== "inside") || navigator.maxTouchPoints || !by) return;
     // MapControls moves by 0.95 to the power of a tenth of the wheel when Ctrl is down.
-    dom.dispatchEvent(new WheelEvent("wheel", { deltaY: (by * 10) / (Math.log(0.95) * speed), clientX: e.clientX, clientY: e.clientY, ctrlKey: true, cancelable: true }));
+    at.dispatchEvent(new WheelEvent("wheel", { deltaY: (by * 10) / (Math.log(0.95) * speed), clientX: e.clientX, clientY: e.clientY, ctrlKey: true, cancelable: true }));
   };
   for (const name of ["gesturestart", "gesturechange", "gestureend"]) addEventListener(name, pinch, { passive: false });
 }

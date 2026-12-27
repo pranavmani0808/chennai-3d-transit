@@ -36,9 +36,11 @@ export interface Env extends SceneEnv {
   altitude: number;
   range: number;
   underground: boolean;
+  /** Seen from inside a station hall. */
+  indoors: boolean;
 }
 
-export const createEnv = (): Env => ({ ...createSceneEnv(0), fogColor: new Color(), focus: new Vector3(), altitude: 500, range: 500, underground: false });
+export const createEnv = (): Env => ({ ...createSceneEnv(0), fogColor: new Color(), focus: new Vector3(), altitude: 500, range: 500, underground: false, indoors: false });
 
 /** Draw order of the flat ground layers, bottom first. They ignore depth, so they can never fight. */
 export const FLAT = { ground: -20, water: -19, streets: -18, tile: -17, tunnel: -16, plaza: -15, pool: -14 };

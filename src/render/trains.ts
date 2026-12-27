@@ -187,7 +187,7 @@ export class Trains {
         }
       });
       // From inside the cab the beam would only be a haze over the view.
-      if (near && b.cab.distanceToSquared(eye) > 4) this.beams.setMatrixAt(beams++, b.cars[0]);
+      if (near && !env.indoors && b.cab.distanceToSquared(eye) > 4) this.beams.setMatrixAt(beams++, b.cars[0]);
     }
     for (const k of [0, 1]) {
       flush(this.solid[k], solid[k]);

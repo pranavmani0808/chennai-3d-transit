@@ -128,7 +128,16 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
 #inside { position: fixed; inset: 0; z-index: 1; background: #3a322b; --sky-a: #7fb2d6; --sky-b: #d9e8f0; --block: #b9c2c9; --pane: #8fa0ac; --lit: #a9bac5; }
 #inside.night { --sky-a: #0d1526; --sky-b: #2c3c5c; --block: #1f2a3a; --pane: #2b3748; --lit: #ffd88a; }
 #inside svg { width: 100%; height: 100%; display: block; }
-#back { position: absolute; min-height: 44px; background: #161c25; }
+#inside:not(.flat) { background: none; touch-action: none; cursor: grab; }
+#inside:not(.flat) svg, #inside.flat #platforms { display: none; }
+.inside #labels { display: none; }
+#inside-acts { position: absolute; display: flex; gap: 6px; }
+#inside-acts button { min-height: 44px; background: #161c25; }
+#platforms { position: absolute; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#platforms button { min-width: 0; min-height: 50px; padding: 5px 10px; text-align: left; background: rgb(13 18 26 / 0.9); color: var(--text); border-left: 5px solid var(--c); line-height: 1.3; }
+#platforms button[aria-pressed="true"] { border-color: var(--accent); border-left-color: var(--c); }
+#platforms b, #platforms span { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+#platforms span { color: #ffd257; font-size: 13px; font-weight: 500; }
 .sky-a { stop-color: var(--sky-a); } .sky-b { stop-color: var(--sky-b); }
 .block { fill: var(--block); } .pane { fill: var(--pane); } .pane.on { fill: var(--lit); }
 .earth { fill: #54473a; } .stone { fill: #45392e; } .road { fill: #2b2f35; } .tunnel { fill: #171b21; } .rail { fill: #6d7884; }

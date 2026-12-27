@@ -7,6 +7,7 @@ import { Baked } from "./render/baked.ts";
 import { City } from "./render/city.ts";
 import { createEnv, QUALITY, type Quality } from "./render/env.ts";
 import { Ground } from "./render/ground.ts";
+import { Hall } from "./render/hall.ts";
 import { Lamps } from "./render/lamps.ts";
 import { PostFx } from "./render/postfx.ts";
 import { Sky } from "./render/sky.ts";
@@ -66,6 +67,9 @@ async function start() {
   const view = new View(canvas, net.lines.flatMap((l) => l.stations));
   const post = new PostFx(renderer, scene, view.camera);
   view.onCut = () => post.cut();
+  const hall = new Hall(document.querySelector<HTMLElement>("#inside")!, renderer);
+  // The live trains, tunnels and rails, lent to the hall while it is open.
+  const lent = [trains.group, track.below];
   const clock = new SimClock();
   const labels = new Labels(net);
   let light: Light = "clock";
@@ -85,6 +89,7 @@ async function start() {
     before = 0;
     resized = true;
     sky.setShadows(level.shadowMap);
+    hall.shadows(level.shadowMap > 0);
     sky.setClouds(level.clouds);
     post.setLens(level.lens);
     vehicles.setLimit(level.vehicles);
@@ -115,6 +120,9 @@ async function start() {
     quality: setQuality,
     eye: () => ({ x: view.camera.position.x, z: view.camera.position.z, fx: env.focus.x, fz: env.focus.z }),
     lift: (px) => (view.lift = px),
+    hall: (s, dir) => hall.open(s, dir, lent, clock.time, tables.find((t) => t.line === s.line)!.trains),
+    room: (r) => hall.aim(r),
+    boards: (lines) => hall.boards(lines),
     watching: () => (view.mode === "free" ? null : (view.train?.state ?? null)),
   }, quality);
   setQuality(quality);
@@ -182,9 +190,18 @@ async function start() {
     const real = (now - last) / 1000;
     last = now;
     const dt = Math.min(real, 0.1);
+    const was = clock.time;
     clock.tick(real);
+    const indoors = ui.inside === "hall";
+    env.indoors = indoors;
+    if (indoors) Object.assign(env, { underground: true, altitude: 0, range: 60 });
+    else if (trains.group.parent !== scene) {
+      hall.close();
+      scene.add(...lent);
+      post.cut();
+    }
     for (const x of tables) x.update(clock.time);
-    trains.update(dt, env, view.camera.position);
+    trains.update(dt, env, indoors ? hall.camera.position : view.camera.position);
     if (resized) {
       resized = false;
       renderer.setPixelRatio(ratio);
@@ -192,7 +209,7 @@ async function start() {
       post.resize(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio));
       view.resize(innerWidth / innerHeight);
     }
-    view.update(dt, env);
+    if (!indoors) view.update(dt, env);
     const hour = light === "clock" ? clock.time / 3600 : light;
     sky.update(dt, hour, raining, view.camera);
     sky.relight(renderer);
@@ -203,8 +220,13 @@ async function start() {
     vehicles.update(dt, clock.rate, env);
     lamps.update(env);
     rain.update(env, view.camera.position);
-    // A station drawing covers the city, so save the work.
-    if (!ui.inside) {
+    // A station covers the city, so save the work.
+    if (indoors) {
+      const time = clock.time - was;
+      hall.update(dt, time < 0 || time > 30 ? 0 : time, tables.flatMap((t) => t.trains));
+      renderer.info.reset();
+      renderer.render(hall.scene, hall.camera);
+    } else if (!ui.inside) {
       renderer.info.reset();
       const level = QUALITY[quality];
       wet.update(dt, renderer, scene, view.camera, level.mirror);
@@ -241,7 +263,7 @@ async function start() {
     stats.ready = shown > 3 && !city.loading;
   };
   const stats = { ready: false, fps: 0, calls: 0, triangles: 0, ratio };
-  if (debug || query.has("shot")) Object.assign(window, { __metro: { stats, clock, view, env, tables, trains, select, renderer, chennaiNow } });
+  if (debug || query.has("shot")) Object.assign(window, { __metro: { stats, clock, view, hall, env, tables, trains, select, renderer, chennaiNow } });
   renderer.setAnimationLoop(frame);
 }
 
