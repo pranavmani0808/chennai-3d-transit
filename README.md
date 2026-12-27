@@ -32,7 +32,8 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 - `pipeline/entrance.py`: models the street entrance of the underground stations in Blender (`npm run entrance`).
 - `src/sim/`: timetable, fares, clock, suspension and road traffic. No graphics, and everything about trains follows from the clock.
 - `src/render/`: Three.js scene. `env.ts` holds the quality levels.
-- `src/ui/`: panels and labels.
+- `src/ui/`: panels and labels. `map.ts` is the simple map, which opens first and needs no 3D.
+- `src/main.ts` starts the panels and the simple map; `src/scene.ts` holds the 3D city and loads after them.
 - `src/vendor/cm3d/`: train and station models from chennai-metro-3d.
 
 `npm run data` reads the chennai-metro-3d clone in the parent folder; set `CM3D_DIR` if it is elsewhere.

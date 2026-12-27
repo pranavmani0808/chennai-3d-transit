@@ -10,8 +10,15 @@ const file = (n: string) => new URL(`../public/data/${n}`, import.meta.url);
 const json = (n: string) => JSON.parse(readFileSync(file(n), "utf8"));
 const metro = json("metro.json");
 const city = json("city.json");
-const boxes = gunzipSync(readFileSync(file("city.bin")));
 const RECORD = 15;
+/** Every band's boxes, turned back from columns into records. */
+const boxes = Buffer.concat(["250", "500", "1000"].map((m) => {
+  const b = gunzipSync(readFileSync(file(`city-${m}.bin`)));
+  const n = b.length / RECORD;
+  assert.equal(n, city.boxes[m]);
+  return Buffer.from(b.map((_, i) => b[(i % RECORD) * n + Math.floor(i / RECORD)]));
+}));
+const total = boxes.length / RECORD;
 
 /** Distance from a point to the nearest building box, 0 inside one. */
 function nearestBox(x: number, z: number): number {
@@ -53,9 +60,7 @@ test("lines crossing each other are at different heights", () => {
 });
 
 test("city boxes and tiles hold the same buildings, all clear of the track", () => {
-  assert.equal(boxes.length / RECORD, city.boxes);
-  assert.equal(city.tiles.reduce((n: number, t: number[]) => n + t[2], 0), city.boxes);
-  assert.ok(city.within[500] < city.within[1000]);
+  assert.equal(city.tiles.reduce((n: number, t: number[]) => n + t[2], 0), total);
   const line = buildNetwork(metro).lines[0];
   for (let d = 0; d < line.alignment.length; d += 400) {
     const p = line.alignment.point(d);

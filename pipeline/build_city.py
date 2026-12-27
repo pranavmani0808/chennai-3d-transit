@@ -5,8 +5,8 @@ infill is dropped and replaced by real Overture footprints that do not touch an
 OSM one. Kept within 1 km of a line, clear of the track and the stations.
 
   tiles/{tx}_{tz}.bin  CMW1 tiles (see vendor tileFormat.ts), gzip
-  city.bin             every building as an oriented box, nearest the lines first, gzip
-                       record: i32 east dm, i32 north dm, u16 w dm, u16 l dm, u8 angle, u8 height m, u8 class
+  city-{m}.bin         every building as an oriented box, one file per distance from a line, gzip.
+                       Bytes are stored column by column, which packs far smaller. Record: i32 east dm, i32 north dm, u16 w dm, u16 l dm, u8 angle, u8 height m, u8 class
   roads.bin            simplified streets for the distant view, gzip
   traffic.json         main roads chained for the traffic simulation
 """
@@ -226,7 +226,7 @@ def main():
     box["a"] = np.round((np.arctan2(-e1[:, 1], e1[:, 0]) % math.pi) / math.pi * 256).astype(int) % 256
     box["h"] = np.clip([round(recs[i][2]) for i in order], 2, 255)
     box["c"] = [recs[i][0] for i in order]
-    gz(OUT / "city.bin", box.tobytes())
+    counts = pack_boxes(box, away[order], OUT)
 
     far = []
     for c, w, fl, layer, p, hs in roads:
@@ -240,10 +240,22 @@ def main():
     (OUT / "city.json").write_text(json.dumps({
         "source": "© OpenStreetMap contributors, Overture Maps Foundation (ODbL)",
         "overture": (CACHE / "overture-release.txt").read_text().strip(),
-        "palette": palette, "tiles": index, "boxes": len(box),
-        "within": {str(m): int(np.searchsorted(away[order], m, "right")) for m in (250, 500, 750, 1000)},
+        "palette": palette, "tiles": index, "boxes": counts,
     }, separators=(",", ":")))
     print(f"{len(box)} buildings, {len(index)} tiles, {len(far)} streets, {len(chains)} traffic roads")
+
+
+def pack_boxes(box, away, out):
+    """One file per band of distance from the lines, each sorted by place."""
+    counts, a = {}, 0
+    for m in (250, 500, 1000):
+        b = int(np.searchsorted(away, m, "right"))
+        band = box[a:b]
+        band = band[np.lexsort((band["y"], band["x"] // 2000))]
+        gz(out / f"city-{m}.bin", np.frombuffer(band.tobytes(), "u1").reshape(-1, box.itemsize).T.tobytes())
+        counts[str(m)] = b - a
+        a = b
+    return counts
 
 
 def chain_main(roads):

@@ -26,10 +26,16 @@ for (let o = 4; o < v.byteLength; ) {
   for (let i = 0; i < n - 1; i++, o += 8) roads.push([0, 4, 8, 12].map((k) => v.getInt32(o + k, true) / 10).concat(half));
   o += 8;
 }
-const c = await view("city.bin");
 const blocks = [];
-for (let i = 0; i + 15 <= c.byteLength; i += 15)
-  blocks.push({ x: c.getInt32(i, true) / 10, z: -c.getInt32(i + 4, true) / 10, w: c.getUint16(i + 8, true) / 10, l: c.getUint16(i + 10, true) / 10, a: (c.getUint8(i + 12) / 256) * Math.PI });
+for (const band of ["250", "500", "1000"]) {
+  const packed = await view(`city-${band}.bin`);
+  const n = packed.byteLength / 15;
+  // Stored column by column; turn it back into records.
+  const c = new DataView(new ArrayBuffer(packed.byteLength));
+  for (let k = 0; k < 15; k++) for (let i = 0; i < n; i++) c.setUint8(i * 15 + k, packed.getUint8(k * n + i));
+  for (let i = 0; i < n * 15; i += 15)
+    blocks.push({ x: c.getInt32(i, true) / 10, z: -c.getInt32(i + 4, true) / 10, w: c.getUint16(i + 8, true) / 10, l: c.getUint16(i + 10, true) / 10, a: (c.getUint8(i + 12) / 256) * Math.PI });
+}
 
 const toSegment = (x, z, [ax, az, bx, bz]) => {
   const [dx, dz] = [bx - ax, bz - az];

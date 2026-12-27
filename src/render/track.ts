@@ -22,8 +22,6 @@ const TUNNEL_MAX = -7;
 const TUNNEL_HALF = 5.4;
 const TUNNEL_ROOF = 6;
 const WALL = 0.6;
-/** Rails, track beds and masts are too thin to see beyond this (m). */
-const FINE = 1600;
 
 const DECK: ProfilePoint[] = [
   { l: -2.6, y: VIADUCT.girderBottom }, { l: 2.6, y: VIADUCT.girderBottom }, { l: 4, y: -0.98 },
@@ -226,14 +224,18 @@ export class Track {
   private readonly wired: LineSegments[] = [];
   readonly fastenings: Fastenings;
 
+  /** Rails, track beds and masts are too thin to see beyond this (m). */
+  detail = 1600;
+
   update(env: Env, camera: Vector3): void {
-    this.fastenings.update(env, camera);
+    if (this.detail > 500) this.fastenings.update(env, camera);
+    else this.fastenings.group.visible = false;
     this.below.visible = env.underground;
     this.group.visible = !env.underground;
-    const near = FINE + CHUNK / 2;
-    for (const f of this.fine) f.mesh.visible = env.altitude < FINE && Math.hypot(f.x - camera.x, f.z - camera.z) < near;
-    for (const s of this.small) s.mesh.visible = env.altitude < 700 && Math.hypot(s.x - camera.x, s.z - camera.z) < 1300;
-    for (const l of this.wired) l.visible = env.altitude < 500;
+    const near = this.detail + CHUNK / 2;
+    for (const f of this.fine) f.mesh.visible = env.altitude < this.detail && Math.hypot(f.x - camera.x, f.z - camera.z) < near;
+    for (const s of this.small) s.mesh.visible = env.altitude < 700 && Math.hypot(s.x - camera.x, s.z - camera.z) < this.detail * 0.8;
+    for (const l of this.wired) l.visible = env.altitude < 500 && this.detail > 500;
     // The line's colour takes over from the viaduct as the view climbs.
     for (const r of this.routes) {
       r.material.opacity = Math.min(1, Math.max(0, (env.range - 1200) / 2500));

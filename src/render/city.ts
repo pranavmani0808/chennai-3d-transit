@@ -9,7 +9,8 @@ import type { TileReply, TileRequest } from "./tileWorker.ts";
 
 interface CityIndex {
   tiles: [number, number, number][];
-  within: Record<string, number>;
+  /** Buildings in each band of distance from the lines. */
+  boxes: Record<string, number>;
 }
 
 interface Tile {
@@ -41,7 +42,7 @@ export class City {
   private readonly crown = new IcosahedronGeometry(1, 1);
   private level!: QualityLevel;
   private index!: CityIndex;
-  private boxes?: ArrayBuffer;
+  private readonly bands = new Map<string, Uint8Array>();
   private nextScan = 0;
 
   constructor(base: string, env: Env) {
@@ -81,23 +82,35 @@ export class City {
 
   async load(level: QualityLevel): Promise<void> {
     this.index = await fetch(`${this.base}city.json`).then((r) => r.json());
-    this.boxes = await gunzip(`${this.base}city.bin`);
     for (const [tx, tz] of this.index.tiles) this.tiles.set(`${tx}_${tz}`, { key: `${tx}_${tz}`, tx, tz, state: "far" });
-    this.setQuality(level);
+    await this.setQuality(level);
   }
 
-  setQuality(level: QualityLevel): void {
+  async setQuality(level: QualityLevel): Promise<void> {
     const same = this.level?.city === level.city;
     const trees = this.level?.trees !== level.trees;
     this.level = level;
     if (trees) for (const t of this.tiles.values()) this.unload(t);
-    if (!same) this.buildBoxes(this.index.within[level.city]);
     this.nextScan = 0;
+    if (same) return;
+    const need = Object.keys(this.index.boxes).filter((m) => Number(m) <= Number(level.city));
+    await Promise.all(need.map(async (m) => this.bands.has(m) || this.bands.set(m, new Uint8Array(await gunzip(`${this.base}city-${m}.bin`)))));
+    // Another change may have come in while these loaded.
+    if (this.level === level) this.buildBoxes(need);
   }
 
-  /** Boxes are stored nearest the lines first, so a lighter city is simply the first part of the file. */
-  private buildBoxes(count: number) {
-    const v = new DataView(this.boxes!);
+  /** A lighter city leaves out the bands farther from the lines. */
+  private buildBoxes(bands: string[]) {
+    const count = bands.reduce((n, m) => n + this.index.boxes[m], 0);
+    const rows = new Uint8Array(count * RECORD);
+    let from = 0;
+    for (const m of bands) {
+      const n = this.index.boxes[m];
+      const b = this.bands.get(m)!;
+      for (let c = 0; c < RECORD; c++) for (let i = 0; i < n; i++) rows[(from + i) * RECORD + c] = b[c * n + i];
+      from += n;
+    }
+    const v = new DataView(rows.buffer);
     const per = new Map<string, number[]>();
     for (let i = 0; i < count; i++) {
       const key = `${Math.floor(v.getInt32(i * RECORD, true) / 10 / TILE_M)}_${Math.floor(-v.getInt32(i * RECORD + 4, true) / 10 / TILE_M)}`;
@@ -119,7 +132,8 @@ export class City {
     }
     for (const [key, list] of per) {
       const mesh = new InstancedMesh(this.unit, this.mats.box, list.length);
-      list.forEach((i, n) => {
+      // Every other one first, so drawing part of the list thins the city evenly.
+      [...list.filter((_, n) => !(n % 2)), ...list.filter((_, n) => n % 2)].forEach((i, n) => {
         const o = i * RECORD;
         p.set(v.getInt32(o, true) / 10, 0, -v.getInt32(o + 4, true) / 10);
         s.set(v.getUint16(o + 8, true) / 10, v.getUint8(o + 13), v.getUint16(o + 10, true) / 10);
@@ -208,6 +222,7 @@ export class City {
     this.nextScan -= dt;
     if (this.nextScan > 0) return;
     this.nextScan = 0.3;
+    for (const t of this.tiles.values()) if (t.boxes) t.boxes.count = env.altitude > 5000 ? Math.ceil(t.boxes.instanceMatrix.count * this.level.thin) : t.boxes.instanceMatrix.count;
     // From high up only the simple blocks are needed.
     const reach = env.altitude > 900 ? -SLACK - 1 : this.level.detail;
     const away = (t: Tile) => {

@@ -24,6 +24,16 @@ html, body { height: 100%; margin: 0; overflow: hidden; touch-action: pan-x pan-
 h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 #scene { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
+/* The city fades in over the simple map once it is ready. */
+#scene { opacity: 0; pointer-events: none; transition: opacity 0.5s; }
+#scene.ready { opacity: 1; pointer-events: auto; }
+#simple { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+body:not(.simple) #simple { visibility: hidden; }
+.simple :is(#map, .deep, #flat, #tabs [data-tab="map"], [data-act="cab"]) { display: none !important; }
+#chip { left: 50%; transform: translateX(-50%); bottom: 46px; max-width: 420px; width: max-content; padding: 8px 10px 8px 14px; display: flex; align-items: center; gap: 10px; }
+#chip button { min-height: 36px; }
+#chip i { display: none; position: absolute; left: 14px; right: 14px; bottom: 3px; height: 3px; border-radius: 2px; background: var(--accent); transform: scaleX(var(--p, 0.05)); transform-origin: left; transition: transform 0.3s; }
+.loading #chip i { display: block; }
 #scene:focus-visible { box-shadow: inset 0 0 0 3px var(--accent); }
 a { color: inherit; }
 
@@ -203,6 +213,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
 
 .set { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .inline { grid-column: 1 / -1; }
+.two { grid-template-columns: 1fr 1fr; }
 .set button { min-height: 36px; padding: 0 10px; font-size: 14px; }
 .inline { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 14px; }
 .inline select { min-height: 36px; width: auto; color: var(--text); }
@@ -257,6 +268,8 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #ticket, #next, #track { max-height: calc(100% - var(--foot, 44px) - 172px); }
   [data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track, [data-tab="map"] #map { display: block; }
   .brief-row { display: revert; }
+  #chip { bottom: auto; top: 136px; max-width: calc(100% - 16px); }
+  body:not([data-tab="none"]) #chip, .inside #chip, #card:not([hidden]) ~ #chip, #chip:has(~ #card:not([hidden])) { display: none; }
   .set { display: flex; flex-wrap: wrap; gap: 5px; }
   .set button, .inline select { min-height: 44px; }
   .set button { flex: 1 0 auto; padding: 0 6px; font-size: 13px; }

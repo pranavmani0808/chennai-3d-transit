@@ -1,4 +1,3 @@
-import { CatmullRomCurve3, Vector3 } from "three";
 import { clamp } from "../utils/interpolation.ts";
 
 export interface Vec2 {
@@ -27,31 +26,41 @@ export class Alignment {
 
   constructor(controlPoints: Vec2[]) {
     if (controlPoints.length < 2) throw new Error("Alignment needs at least two points");
-    const pts = controlPoints.map((p) => new Vector3(p.x, 0, p.z));
-    const curve = new CatmullRomCurve3(pts, false, "centripetal");
+    // Changed for metro-live: the same curve as three's CatmullRomCurve3, worked out here so the simple map needs no 3D library.
+    const pts = controlPoints;
     const segments = pts.length - 1;
 
     // Dense arc-length table: ~0.5 m between samples on every segment.
     const tTable: number[] = [0];
     const sTable: number[] = [0];
-    const prev = curve.getPoint(0);
     // Positions of the arc samples, reused for the 1 m table below (no second pass over the curve).
-    const xs: number[] = [prev.x];
-    const zs: number[] = [prev.z];
-    const cur = new Vector3();
+    const xs: number[] = [pts[0].x];
+    const zs: number[] = [pts[0].z];
     let s = 0;
+    let px = pts[0].x;
+    let pz = pts[0].z;
     for (let seg = 0; seg < segments; seg++) {
-      const chord = pts[seg].distanceTo(pts[seg + 1]);
-      const n = Math.max(8, Math.ceil(chord / 0.5));
+      const [p1, p2] = [pts[seg], pts[seg + 1]];
+      const p0 = seg > 0 ? pts[seg - 1] : { x: 2 * p1.x - p2.x, z: 2 * p1.z - p2.z };
+      const p3 = seg + 2 < pts.length ? pts[seg + 2] : { x: 2 * p2.x - p1.x, z: 2 * p2.z - p1.z };
+      const gap = (a: Vec2, b: Vec2) => Math.sqrt(Math.hypot(b.x - a.x, b.z - a.z));
+      const dt1 = gap(p1, p2) < 1e-4 ? 1 : gap(p1, p2);
+      const dt0 = gap(p0, p1) < 1e-4 ? dt1 : gap(p0, p1);
+      const dt2 = gap(p2, p3) < 1e-4 ? dt1 : gap(p2, p3);
+      const fx = cubic(p0.x, p1.x, p2.x, p3.x, dt0, dt1, dt2);
+      const fz = cubic(p0.z, p1.z, p2.z, p3.z, dt0, dt1, dt2);
+      const n = Math.max(8, Math.ceil(Math.hypot(p2.x - p1.x, p2.z - p1.z) / 0.5));
       for (let k = 1; k <= n; k++) {
-        const t = (seg + k / n) / segments;
-        curve.getPoint(t, cur);
-        s += cur.distanceTo(prev);
-        prev.copy(cur);
-        tTable.push(t);
+        const u = k / n;
+        const x = fx[0] + u * (fx[1] + u * (fx[2] + u * fx[3]));
+        const z = fz[0] + u * (fz[1] + u * (fz[2] + u * fz[3]));
+        s += Math.hypot(x - px, z - pz);
+        px = x;
+        pz = z;
+        tTable.push((seg + u) / segments);
         sTable.push(s);
-        xs.push(cur.x);
-        zs.push(cur.z);
+        xs.push(x);
+        zs.push(z);
       }
     }
     this.length = s;
@@ -206,6 +215,13 @@ export class Alignment {
     out.z = p.z + t.x * lateral;
     return out;
   }
+}
+
+/** Coefficients of one non-uniform Catmull-Rom piece. */
+function cubic(x0: number, x1: number, x2: number, x3: number, dt0: number, dt1: number, dt2: number): [number, number, number, number] {
+  const t1 = ((x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1) * dt1;
+  const t2 = ((x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2) * dt1;
+  return [x1, t1, -3 * x1 + 3 * x2 - 2 * t1 - t2, 2 * x1 - 2 * x2 + t1 + t2];
 }
 
 function interpolateTable(keys: number[], values: number[], k: number): number {

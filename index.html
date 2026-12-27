@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body data-tab="none">
+    <canvas id="simple" aria-label="Map of Chennai Metro with moving trains. Drag to move, pinch or scroll to zoom, tap a train or station for details."></canvas>
     <canvas id="scene" tabindex="0" aria-label="3D map of Chennai Metro. Drag to move, pinch or scroll to zoom, tap a train or station for details."></canvas>
     <div id="labels" aria-hidden="true"></div>
 
@@ -29,6 +30,11 @@
     <div id="closed" class="glass" role="status" hidden>
       <p><strong>The metro is closed now.</strong> Trains run from about 5 AM to 11 PM.</p>
       <button type="button" id="preview">Show 9 AM</button>
+    </div>
+
+    <div id="chip" class="glass" role="status" hidden>
+      <p id="chip-say"></p><button type="button" id="chip-3d" data-view="3d">Try 3D</button><button type="button" class="close" id="chip-close" aria-label="Hide this message">✕</button>
+      <i></i>
     </div>
 
     <section id="card" class="glass" aria-label="Train or station" hidden></section>
@@ -80,14 +86,18 @@
         <button type="button" id="pause" aria-pressed="false">Pause</button>
         <button type="button" data-speed="0.25">0.25x</button><button type="button" data-speed="1">1x</button><button type="button" data-speed="10">10x</button><button type="button" data-speed="60">60x</button>
       </div>
-      <h3>Light</h3>
-      <div class="set" role="group" aria-label="Light">
+      <h3>Map</h3>
+      <div class="set two" role="group" aria-label="Map">
+        <button type="button" data-view="3d">3D city</button><button type="button" data-view="simple">Simple map</button>
+      </div>
+      <h3 class="deep">Light</h3>
+      <div class="set deep" role="group" aria-label="Light">
         <button type="button" data-light="clock" aria-pressed="true">Real light</button><button type="button" data-light="7">Morning</button><button type="button" data-light="12">Noon</button><button type="button" data-light="18">Dusk</button><button type="button" data-light="22">Night</button>
       </div>
-      <h3>Show</h3>
-      <div class="set" role="group" aria-label="Show">
-        <button type="button" id="rain" aria-pressed="false">Rain</button><button type="button" id="traffic" aria-pressed="true">Traffic</button><button type="button" id="names" aria-pressed="true">Labels</button>
-        <label class="inline">Quality <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+      <h3 class="deep">Show</h3>
+      <div class="set deep" role="group" aria-label="Show">
+        <button type="button" id="rain" aria-pressed="false">Rain</button><button type="button" id="traffic" aria-pressed="true">Traffic</button><button type="button" id="names" aria-pressed="true">Labels</button><button type="button" id="speed" aria-pressed="false">Frame rate</button>
+        <label class="inline">Quality <select id="quality"><option value="lite">Lowest</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
       </div>
     </section>
 

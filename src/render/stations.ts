@@ -1,7 +1,7 @@
 import { AdditiveBlending, BoxGeometry, CanvasTexture, Color, ConeGeometry, DoubleSide, Group, InstancedBufferAttribute, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, type BufferGeometry, type Material } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { bendToTrack, buildSignBoards, buildStation, buildUndergroundSignBoards, buildUndergroundStation, type StationDims, type StationGeometry } from "../vendor/cm3d/three/stationModel.ts";
+import { bendInto, buildSignBoards, subdivideAlongX, buildStation, buildUndergroundSignBoards, buildUndergroundStation, type StationDims, type StationGeometry } from "../vendor/cm3d/three/stationModel.ts";
 import { ensureFontsLoaded, makeConcreteTexture, makeRadialTexture, makeStationSignTexture } from "../vendor/cm3d/three/textures.ts";
 import { composeMatrix } from "../vendor/cm3d/utils/geometry.ts";
 import type { Network, Station } from "../sim/network.ts";
@@ -106,7 +106,8 @@ export class Stations {
     };
     const ug: Mats = { ...mats, concrete: lit(mats.concrete, 0.4), platformTop: lit(mats.platformTop, 0.35), roof: lit(mats.roof, 0.5), facade: lit(mats.facade, 0.3), steel: lit(mats.steel, 0.3) };
     this.entrances(under, entrances, lit);
-    for (const s of under) this.hall(s, ug);
+    this.unbuilt = new Set(under);
+    this.ug = ug;
     void this.signs(all);
   }
 
@@ -126,6 +127,11 @@ export class Stations {
     }
   }
 
+  /** Halls seen from a train in the tunnels. Few people go there, so each is built as a train nears it. */
+  private readonly unbuilt: Set<Station>;
+  private readonly ug: Mats;
+  private readonly straight = new Map<number, StationGeometry>();
+
   /** Halls follow their own stretch of curved track. */
   private hall(s: Station, mats: Mats) {
     const { alignment } = s.line;
@@ -134,10 +140,18 @@ export class Stations {
       const t = alignment.tangent(s.d + x);
       return { px: p.x, pz: p.z, tx: t.x, tz: t.z };
     };
-    const geo = this.shaded(s);
+    const rail = Math.round(s.rail);
+    let geo = this.straight.get(rail);
+    if (!geo) {
+      geo = this.shaded(s);
+      for (const part of PARTS) geo[part] = subdivideAlongX(geo[part], 3);
+      this.straight.set(rail, geo);
+    }
     for (const part of PARTS) {
       const mat = part === "tactile" ? new MeshStandardMaterial({ color: s.line.colour }) : mats[part];
-      this.below.add(new Mesh(bendToTrack(geo[part], frame), mat));
+      const g = geo[part].clone();
+      bendInto(g, geo[part], frame, 0);
+      this.below.add(new Mesh(g, mat));
     }
   }
 
@@ -207,6 +221,13 @@ export class Stations {
 
   update(env: Env): void {
     this.below.visible = env.underground;
+    if (env.underground && !env.indoors)
+      for (const s of this.unbuilt)
+        if (Math.hypot(s.x - env.focus.x, s.z - env.focus.z) < 1400) {
+          this.unbuilt.delete(s);
+          this.hall(s, this.ug);
+          break;
+        }
     // From this high a station is smaller than its marker on the line.
     this.group.visible = !env.underground && env.altitude < 7000;
     this.platform.emissiveIntensity = env.night * 0.55;

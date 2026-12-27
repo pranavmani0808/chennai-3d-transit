@@ -7,6 +7,7 @@ import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from 
 import { tripsBetween, type Ride } from "../sim/trips.ts";
 import { Inside, type Room } from "./inside.ts";
 import type { Quality } from "../render/env.ts";
+import { drawNetwork } from "./map.ts";
 import { boxOf, height, spot, width } from "./page.ts";
 
 /** Farther than this from every station (km), someone is not in Chennai. */
@@ -39,6 +40,8 @@ export interface Actions {
   boards(lines: { to: string; platform: number | null; times: string }[]): void;
   /** Move the picture up by this many pixels. */
   lift(px: number): void;
+  /** Change between the 3D city and the simple map. */
+  view(kind: "3d" | "simple"): void;
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -402,9 +405,12 @@ export class Ui {
         run(on);
       };
     };
-    toggle("#rain", this.act.rain);
-    toggle("#traffic", this.act.traffic);
-    toggle("#names", this.act.labels);
+    toggle("#rain", (on) => this.act.rain(on));
+    toggle("#traffic", (on) => this.act.traffic(on));
+    toggle("#names", (on) => this.act.labels(on));
+    toggle("#speed", (on) => ($("#debug").hidden = !on));
+    document.querySelectorAll<HTMLElement>("[data-view]").forEach((b) => (b.onclick = () => this.act.view(b.dataset.view as "3d" | "simple")));
+    $("#chip-close").onclick = () => ($("#chip").hidden = true);
     const q = $<HTMLSelectElement>("#quality");
     q.value = quality;
     q.onchange = () => this.act.quality(q.value as Quality);
@@ -414,6 +420,45 @@ export class Ui {
       else if (b.dataset.tab === "next") this.openNext();
       else this.openTab(b.dataset.tab!);
     }));
+  }
+
+  /** The flat map is showing, by choice or while the city loads. It has no 3D halls, so stations open as drawings. */
+  simple(on: boolean, say: string): void {
+    document.body.classList.toggle("simple", on);
+    press("[data-view]", (b) => (b.dataset.view === "simple") === on);
+    this.flat = on;
+    $("#chip-say").textContent = say;
+    $("#chip-3d").hidden = false;
+    $("#chip").hidden = !say;
+    if (this.below) this.goInside(this.below);
+    if (on && document.body.dataset.tab === "map") this.openTab("none");
+  }
+
+  /** Pass on what was chosen in Filters while another map was showing. */
+  settle(): void {
+    const on = (id: string) => $(id).getAttribute("aria-pressed") === "true";
+    this.act.rain(on("#rain"));
+    this.act.traffic(on("#traffic"));
+    this.act.labels(on("#names"));
+    const light = $('[data-light][aria-pressed="true"]').dataset.light!;
+    if (light !== "clock") this.act.light(Number(light));
+  }
+
+  /** The 3D city is on its way. */
+  loading(on: boolean): void {
+    document.body.classList.toggle("loading", on);
+    if (on) $("#chip-say").textContent = "Loading the 3D city…";
+    $("#chip-3d").hidden = on;
+    $("#chip").hidden = !on && !document.body.classList.contains("simple");
+    if (!on && $("#chip-say").textContent === "Loading the 3D city…") $("#chip").hidden = true;
+  }
+
+  progress(p: number): void {
+    document.documentElement.style.setProperty("--p", String(p));
+  }
+
+  showQuality(q: Quality): void {
+    $<HTMLSelectElement>("#quality").value = q;
   }
 
   /** On phones one sheet shows at a time; wider screens have room for the panels side by side. */
@@ -712,37 +757,7 @@ export class Ui {
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, w, ht);
     const at = (x: number, z: number) => this.project(x, z, w, ht);
-    c.lineJoin = c.lineCap = "round";
-    for (const l of this.net.lines) {
-      c.strokeStyle = l.colour;
-      c.lineWidth = 3;
-      c.beginPath();
-      const end = l.stations[l.stations.length - 1].d;
-      for (let d = l.stations[0].d; d <= end; d += 150) {
-        const p = l.alignment.point(d);
-        c.lineTo(...at(p.x, p.z));
-      }
-      c.stroke();
-    }
-    for (const l of this.net.lines)
-      for (const s of l.stations) {
-        c.fillStyle = s.stop ? "#eef2f6" : "#5d6773";
-        c.beginPath();
-        c.arc(...at(s.x, s.z), this.net.byId.get(s.id)!.length > 1 ? 4 : 1.9, 0, 7);
-        c.fill();
-      }
-    const picked = this.picked && "train" in this.picked ? this.picked.train : null;
-    for (const t of this.tables.flatMap((x) => x.trains)) {
-      if (!t.running) continue;
-      const p = t.line.alignment.point(t.d);
-      c.fillStyle = t.line.colour;
-      c.strokeStyle = t === picked ? "#ffffff" : "#0c1118";
-      c.lineWidth = t === picked ? 2.5 : 1.5;
-      c.beginPath();
-      c.arc(...at(p.x, p.z), t === picked ? 6 : 4.2, 0, 7);
-      c.fill();
-      c.stroke();
-    }
+    drawNetwork(c, this.net, this.tables, at, 1, this.picked && "train" in this.picked ? this.picked.train : null);
     const e = this.act.eye();
     const [x, y] = at(e.fx, e.fz);
     c.save();

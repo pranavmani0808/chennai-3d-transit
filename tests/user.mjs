@@ -219,8 +219,8 @@ const groups = {
     });
     await check("card counts down, train stops at a station with doors open", async () => {
       await filters(page); await page.click('[data-speed="10"]');
-      await until(page, () => /Stopped at/.test(document.querySelector("#card").innerText), null, { timeout: 30_000 });
-      await until(page, () => window.__metro.view.train.state.door > 0.9);
+      // Both at once: the card can still say "Stopped" as the doors close.
+      await until(page, () => /Stopped at/.test(document.querySelector("#card").innerText) && window.__metro.view.train.state.door > 0.9, null, { timeout: 30_000 });
       await until(page, () => /Moving/.test(document.querySelector("#card").innerText));
     });
     await check("cab view and back out", async () => {
@@ -1012,6 +1012,95 @@ groups.next = async () => {
     await page.close();
   });
 };
+
+groups.simple = async () => {
+  const SMALL = { ...PHONE, viewport: { width: 320, height: 568 } };
+  for (const [kind, base] of [["laptop", DESK], ["phone", PHONE], ["small phone", SMALL], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }]]) {
+    const slug = kind.replaceAll(" ", "-");
+    await check(`simple map, ${kind}: fares, next trains, tracking and stations work without 3D`, async () => {
+      const page = await open("t=12:00&view=simple", base);
+      const wants = [];
+      page.on("request", (r) => /scene|city|bake/.test(r.url()) && wants.push(r.url()));
+      assert.equal(await page.isVisible("#scene.ready"), false);
+      await page.waitForTimeout(500);
+      await layout(page);
+      await shot(page, `simple-${slug}`);
+      await page.click('button[data-tab="next"]:visible');
+      await page.selectOption("#next-at", "mullaithottam");
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator("#next .next ol li").count(), 10);
+      await page.click("#next-close");
+      await page.click('button[data-tab="ticket"]:visible');
+      await page.selectOption("#from", "vadapalani"); await page.selectOption("#to", "alandur"); await page.click('#trip [type="submit"]');
+      assert.match(await text(page, "#fare"), /₹30/);
+      await page.click("#ticket-close");
+      await page.click('button[data-tab="track"]:visible');
+      await page.waitForTimeout(300);
+      await page.click("#track-list [data-train] >> nth=0");
+      await page.waitForTimeout(1500);
+      assert.match(await text(page, "#card"), /Stop following/);
+      await layout(page);
+      await shot(page, `simple-${slug}-train`);
+      await page.evaluate(() => window.__metro.select({ station: "nandanam" }));
+      await page.waitForTimeout(600);
+      assert.ok(await page.isVisible("#inside svg"), "an underground station opens as a drawing");
+      await layout(page);
+      await shot(page, `simple-${slug}-station`);
+      assert.deepEqual(wants, []);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("simple map: tap a station, drag, and wheel or pinch to zoom", async () => {
+    const page = await open("t=12:00&view=simple", DESK);
+    await page.waitForTimeout(500);
+    const [x, y] = await page.evaluate(() => { const { map, tables } = window.__metro; const s = tables[0].line.stations.find((s) => s.id === "guindy"); return map.at(s.x, s.z); });
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(400);
+    assert.match(await text(page, "#card"), /Guindy[\s\S]*Next trains/);
+    const was = await page.evaluate(() => { const { x, z, k } = window.__metro.map; return { x, z, k }; });
+    await page.mouse.move(700, 500); await page.mouse.wheel(0, -400); await page.waitForTimeout(200);
+    await page.mouse.down(); await page.mouse.move(800, 560, { steps: 5 }); await page.mouse.up();
+    const now = await page.evaluate(() => { const { x, z, k } = window.__metro.map; return { x, z, k }; });
+    assert.ok(now.k > was.k * 1.4 && now.x !== was.x);
+    await page.close();
+  });
+  await check("simple map: change to 3D and back from Filters", async () => {
+    const page = await open("t=12:00&q=lite&view=simple", PHONE);
+    await page.tap("#filters");
+    await page.evaluate(() => { document.querySelector("#rain").click(); document.querySelector("#names").click(); });
+    await page.tap('#view [data-view="3d"]');
+    await until(page, () => document.querySelector("#scene.ready") && !document.body.classList.contains("simple"), null, { timeout: 40_000 });
+    await page.waitForTimeout(2500);
+    assert.ok(await page.evaluate(() => window.__metro.env.rain > 0.9), "what was set on the simple map carries over");
+    assert.equal(await page.locator("#labels div:visible").count(), 0);
+    await shot(page, "simple-to-3d");
+    await page.tap('#view [data-view="simple"]');
+    await page.waitForTimeout(700);
+    assert.equal(await page.isVisible("#scene.ready"), false);
+    assert.ok(await page.isVisible("#simple"));
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+  await check("no WebGL: the simple map opens and says why", async () => {
+    const page = await PAGE_NO_GL();
+    await page.waitForTimeout(800);
+    assert.match(await text(page, "#chip"), /can't show the 3D city/);
+    await layout(page);
+    await shot(page, "simple-no-webgl");
+    await page.close();
+  });
+  await check("3D taken away by the phone: carries on with the simple map", async () => {
+    const page = await open("t=12:00&q=lite", PHONE);
+    await page.evaluate(() => window.__metro.renderer.getContext().getExtension("WEBGL_lose_context").loseContext());
+    await page.waitForTimeout(800);
+    assert.match(await text(page, "#chip"), /simple map/);
+    assert.equal(await page.isVisible("#scene.ready"), false);
+    const t = await text(page, "#clock"); assert.match(t, /12:0/);
+    await page.close();
+  });
+};
+const PAGE_NO_GL = () => open("t=12:00", PHONE, (page) => page.addInitScript(() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : real.call(this, kind, ...a); }; }));
 
 const only = process.argv[2];
 await Promise.all(Object.entries(groups).filter(([n]) => !only || n === only).map(([n, g]) => g().catch((e) => { failed++; console.log(`FAIL  ${n} stopped: ${e.message.slice(0, 400)}`); })));
