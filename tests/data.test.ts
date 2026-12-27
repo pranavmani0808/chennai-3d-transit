@@ -65,3 +65,12 @@ test("city boxes and tiles hold the same buildings, all clear of the track", () 
   const raw = gunzipSync(readFileSync(file(`tiles/${tx}_${tz}.bin`)));
   assert.equal(decodeTile(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length) as ArrayBuffer).buildings.length, city.tiles[100][2]);
 });
+
+test("every underground station has street entrances near it", () => {
+  const doors: Record<string, number[][]> = json("doors.json");
+  for (const s of buildNetwork(metro).lines.flatMap((l) => l.stations).filter((s) => s.underground)) {
+    const at = doors[`${s.line.id}/${s.id}`];
+    assert.ok(at?.length >= 3, s.name);
+    for (const [x, z] of at) assert.ok(Math.hypot(x - s.x, z - s.z) < 100, s.name);
+  }
+});

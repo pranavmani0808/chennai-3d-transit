@@ -10,7 +10,7 @@ import { Ground } from "./render/ground.ts";
 import { Lamps } from "./render/lamps.ts";
 import { PostFx } from "./render/postfx.ts";
 import { Sky } from "./render/sky.ts";
-import { Stations } from "./render/stations.ts";
+import { loadEntrances, Stations } from "./render/stations.ts";
 import { Track } from "./render/track.ts";
 import { Trains, type TrainView } from "./render/trains.ts";
 import { Vehicles } from "./render/vehicles.ts";
@@ -39,7 +39,7 @@ async function start() {
   renderer.info.autoReset = false;
 
   const get = <T>(name: string) => fetch(`${BASE}${name}`).then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(`${name}: HTTP ${r.status}`))));
-  const [metro, roads, baked] = await Promise.all([get<MetroJson>("metro.json"), get<RoadJson[]>("traffic.json"), Baked.load(BASE)]);
+  const [metro, roads, baked, entrances] = await Promise.all([get<MetroJson>("metro.json"), get<RoadJson[]>("traffic.json"), Baked.load(BASE), loadEntrances(BASE)]);
   progress(0.25);
   const net = buildNetwork(metro);
   const tables = net.lines.map((l) => new LineTimetable(l));
@@ -52,7 +52,7 @@ async function start() {
   const city = new City(BASE, env);
   wet.apply(city.street, false);
   const track = new Track(net);
-  const stations = new Stations(net, baked);
+  const stations = new Stations(net, baked, entrances);
   const trains = new Trains(tables, baked);
   const vehicles = new Vehicles(new TrafficSim(roads), QUALITY.high.vehicles);
   const lamps = new Lamps(net);

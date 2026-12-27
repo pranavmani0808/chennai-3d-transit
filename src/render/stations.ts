@@ -1,7 +1,7 @@
 import { AdditiveBlending, BoxGeometry, CanvasTexture, Color, ConeGeometry, DoubleSide, Group, InstancedBufferAttribute, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, type BufferGeometry, type Material } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { ROAD } from "../vendor/cm3d/three/layout.ts";
-import { bendToTrack, buildSignBoards, buildStation, buildStationEntrances, buildUndergroundSignBoards, buildUndergroundStation, type StationDims, type StationGeometry } from "../vendor/cm3d/three/stationModel.ts";
+import { bendToTrack, buildSignBoards, buildStation, buildUndergroundSignBoards, buildUndergroundStation, type StationDims, type StationGeometry } from "../vendor/cm3d/three/stationModel.ts";
 import { ensureFontsLoaded, makeConcreteTexture, makeRadialTexture, makeStationSignTexture } from "../vendor/cm3d/three/textures.ts";
 import { composeMatrix } from "../vendor/cm3d/utils/geometry.ts";
 import type { Network, Station } from "../sim/network.ts";
@@ -19,12 +19,45 @@ type Mats = Record<(typeof PARTS)[number], Material>;
 const dims = (rail: number): StationDims => ({ rail, platformLength: PLATFORM_LENGTH, platformHeight: PLATFORM_HEIGHT, trackCentres: TRACK_CENTRES, upperDeck: 10 });
 const place = (s: Station, y = 0) => composeMatrix(new Matrix4(), s.x, y, s.z, s.line.alignment.heading(s.d));
 
-/** The model a station uses, and its name in the light bake; null is the street entrance of an underground one. */
-export function stationModel(s: Station | null): [key: string, geo: StationGeometry] {
-  const rail = s ? Math.round(s.rail) : -14;
-  const geo = !s ? buildStationEntrances(dims(rail)) : s.underground ? buildUndergroundStation(dims(rail)) : buildStation(dims(rail), false);
+/** The model a station uses, and its name in the light bake. */
+export function stationModel(s: Station): [key: string, geo: StationGeometry] {
+  const rail = Math.round(s.rail);
+  const geo = s.underground ? buildUndergroundStation(dims(rail)) : buildStation(dims(rail), false);
   for (const p of BAKED_PARTS) geo[p] = forBake(geo[p]);
-  return [!s ? "entrance" : `${s.underground ? "under" : "above"}${Math.abs(rail)}`, geo];
+  return [`${s.underground ? "under" : "above"}${Math.abs(rail)}`, geo];
+}
+
+/** The street entrance modelled in Blender (pipeline/entrance.py), by part. */
+export type Entrance = Record<"solid" | "pit" | "glass" | "tint" | "lights", BufferGeometry>;
+
+export interface Entrances {
+  model: Entrance;
+  /** Clear spots by the street (pipeline/place_entrances.mjs): x, z and heading. */
+  doors: Record<string, [number, number, number][]>;
+}
+
+export async function loadEntrances(base: string): Promise<Entrances> {
+  const [{ scene }, doors] = await Promise.all([new GLTFLoader().loadAsync(`${base}entrance.glb`), fetch(`${base}doors.json`).then((r) => r.json())]);
+  return { model: Object.fromEntries(scene.children.map((o) => [o.name, (o as Mesh).geometry])) as Entrance, doors };
+}
+
+/** The ground writes no depth, so draw what is below it only where it is seen through the opening of the stairwell. */
+function inWell(mat: Material) {
+  const before = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    before.call(mat, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vAt, vEye;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt = position; vEye = transpose(mat3(instanceMatrix)) * (cameraPosition - instanceMatrix[3].xyz);");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vAt, vEye;")
+      .replace("void main() {", `void main() {
+        if (vAt.y < -0.01) {
+          vec3 door = mix(vEye, vAt, vEye.y / (vEye.y - vAt.y));
+          if (door.x < -4.42 || door.x > 2.2 || abs(door.z) > 2.02) discard;
+        }`);
+  };
+  mat.customProgramCacheKey = () => "stairwell";
 }
 
 /** Elevated stations (one instanced model per rail height) and underground ones with their street entrances. */
@@ -38,7 +71,7 @@ export class Stations {
   private readonly platform = new MeshStandardMaterial({ vertexColors: true, color: "#c9cbcd", roughness: 0.45, emissive: "#ffe6bd", emissiveIntensity: 0 });
   private readonly boards = new MeshBasicMaterial({ side: DoubleSide });
 
-  constructor(net: Network, baked: Baked) {
+  constructor(net: Network, baked: Baked, entrances: Entrances) {
     this.baked = baked;
     const concrete = makeConcreteTexture();
     const bump = sobelNormal(concrete, 1);
@@ -60,7 +93,6 @@ export class Stations {
     for (const list of byRail.values()) this.instanced(this.shaded(list[0]), list, mats, this.group);
 
     const under = all.filter((s) => s.underground);
-    this.entrances(under, mats);
     const lit = (m: Material, k: number) => {
       const c = (m as MeshStandardMaterial).clone();
       c.emissive = c.color.clone();
@@ -73,11 +105,12 @@ export class Stations {
       return c;
     };
     const ug: Mats = { ...mats, concrete: lit(mats.concrete, 0.4), platformTop: lit(mats.platformTop, 0.35), roof: lit(mats.roof, 0.5), facade: lit(mats.facade, 0.3), steel: lit(mats.steel, 0.3) };
+    this.entrances(under, entrances, lit);
     for (const s of under) this.hall(s, ug);
     void this.signs(all);
   }
 
-  private shaded(s: Station | null): StationGeometry {
+  private shaded(s: Station): StationGeometry {
     const [key, geo] = stationModel(s);
     for (const p of BAKED_PARTS) this.baked.shade(`${key}.${p}`, geo[p]);
     return geo;
@@ -108,32 +141,36 @@ export class Stations {
     }
   }
 
-  /** What marks an underground station on the street: plaza, four entrances and lit totems. */
-  private entrances(list: Station[], mats: Mats) {
-    const L = PLATFORM_LENGTH;
-    this.instanced(this.shaded(null), list, { ...mats, facade: mats.concrete }, this.group);
-    const out = ROAD.halfWidth + ROAD.sidewalk;
-    const spots = [-1, 1].flatMap((a) => [-1, 1].map((b) => [a * (L / 2 - 1), b * out] as const));
-    // A paved plaza round each pair of entrances, clear of the road between them.
-    const paving = mergeGeometries([-1, 1].flatMap((a) => [-1, 1].map((b) => new PlaneGeometry(20, 9).rotateX(-Math.PI / 2).translate(a * (L / 2 - 6), 0, b * (out + 3)))))!;
-    const plaza = instances(paving, new MeshStandardMaterial({ color: "#c3c1ba", roughness: 0.7, depthTest: false, depthWrite: false }), list.map((s) => place(s)), false);
-    plaza.renderOrder = FLAT.plaza;
-    const posts = mergeGeometries(spots.map(([x, z]) => new BoxGeometry(0.5, 5.2, 0.5).translate(x, 2.6, z)))!;
-    const heads = mergeGeometries(spots.map(([x, z]) => new BoxGeometry(1.7, 1.7, 0.7).translate(x, 5.8, z)))!;
+  /** What marks an underground station on the street: entrances modelled in Blender, on paving, each with a lit totem. */
+  private entrances(list: Station[], { model, doors }: Entrances, lit: (m: Material, k: number) => Material) {
+    const spots = list.flatMap((s) => (doors[`${s.line.id}/${s.id}`] ?? []).map(([x, z, turn]) => ({ at: new Matrix4().makeRotationY(turn).setPosition(x, 0, z), colour: new Color(s.line.colour) })));
+    const at = spots.map((d) => d.at);
+    const add = (geo: BufferGeometry, mat: Material, order = 0, shadow = false, tinted = false) => {
+      const mesh = instances(geo, mat, at, shadow);
+      if (tinted) spots.forEach((d, i) => mesh.setColorAt(i, d.colour));
+      mesh.renderOrder = order;
+      this.group.add(mesh);
+    };
+    const painted = new MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.15 });
+    const well = lit(painted, 0.3);
+    inWell(well);
+    const band = new MeshBasicMaterial();
     const totem = new MeshBasicMaterial();
-    const headMesh = instances(heads, totem, list.map((s) => place(s)), false);
-    list.forEach((s, i) => headMesh.setColorAt(i, new Color(s.line.colour)));
-    this.glow.push({ mat: totem, day: 1, night: 2.6 });
-    const pool = new MeshBasicMaterial({ map: makeRadialTexture(), color: "#ffe0b0", transparent: true, opacity: 0, blending: AdditiveBlending, depthTest: false, depthWrite: false });
-    this.pool = pool;
-    const pools = mergeGeometries(spots.map(([x, z]) => new PlaneGeometry(16, 16).rotateX(-Math.PI / 2).translate(x, 0, z)))!;
-    const poolMesh = instances(pools, pool, list.map((s) => place(s)), false);
-    poolMesh.renderOrder = FLAT.pool;
-    this.group.add(plaza, instances(posts, new MeshStandardMaterial({ color: "#99a1a9", roughness: 0.35, metalness: 0.7 }), list.map((s) => place(s)), true), headMesh, poolMesh);
+    this.glow.push({ mat: band, day: 1, night: 2.2 }, { mat: totem, day: 1, night: 2.6 });
+    add(new PlaneGeometry(13.4, 6).rotateX(-Math.PI / 2).translate(1.1, 0, 0), new MeshStandardMaterial({ color: "#c3c1ba", roughness: 0.7, depthTest: false, depthWrite: false }), FLAT.plaza);
+    add(model.solid, painted, 0, true);
+    add(model.pit, well);
+    add(model.lights, new MeshBasicMaterial({ color: "#fff1d6" }));
+    add(model.tint, band, 0, false, true);
+    add(model.glass, new MeshStandardMaterial({ color: "#9fb9cc", roughness: 0.05, metalness: 0.4, transparent: true, opacity: 0.28, depthWrite: false }), 4);
+    const [x, z] = [7, 2.3];
+    add(new BoxGeometry(0.4, 5.2, 0.4).translate(x, 2.6, z), new MeshStandardMaterial({ color: "#99a1a9", roughness: 0.35, metalness: 0.7 }), 0, true);
+    add(new BoxGeometry(0.6, 1.5, 1.5).translate(x, 5.7, z), totem, 0, false, true);
+    this.pool = new MeshBasicMaterial({ map: makeRadialTexture(), color: "#ffe0b0", transparent: true, opacity: 0, blending: AdditiveBlending, depthTest: false, depthWrite: false });
+    add(new PlaneGeometry(16, 16).rotateX(-Math.PI / 2).translate(x, 0, z), this.pool, FLAT.pool);
     // Light falling from the totems.
-    const cones = mergeGeometries(spots.map(([x, z]) => new ConeGeometry(2.6, 5, 20, 1, true).translate(x, 2.6, z)))!;
     this.cone = new MeshBasicMaterial({ color: "#ffe0b0", transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false, side: DoubleSide });
-    this.group.add(instances(cones, this.cone, list.map((s) => place(s)), false));
+    add(new ConeGeometry(2.6, 5, 20, 1, true).translate(x, 2.6, z), this.cone);
   }
 
   private pool!: MeshBasicMaterial;

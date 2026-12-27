@@ -12,8 +12,9 @@
     "shots": "node tests/shots.mjs",
     "test:ui": "node tests/ui.mjs && node tests/user.mjs",
     "perf": "node tests/perf.mjs",
+    "entrance": "${BLENDER_PYTHON:-.venv/bin/python} pipeline/entrance.py",
     "bake": "node pipeline/bake_export.mjs && ${BLENDER_PYTHON:-.venv/bin/python} pipeline/bake_light.py",
-    "data": ".venv/bin/python pipeline/build_all.py"
+    "data": ".venv/bin/python pipeline/build_all.py && node pipeline/place_entrances.mjs"
   },
   "dependencies": {
     "three": "^0.186.1"

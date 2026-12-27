@@ -7,7 +7,7 @@ import { coach } from "../src/render/trains.ts";
 
 const net = buildNetwork(JSON.parse(await readFile("public/data/metro.json", "utf8")));
 const models = { DMC: { coach: coach("DMC") }, TC: { coach: coach("TC") } };
-for (const s of [...net.lines.flatMap((l) => l.stations), null]) {
+for (const s of net.lines.flatMap((l) => l.stations)) {
   const [key, geo] = stationModel(s);
   models[key] ??= Object.fromEntries(BAKED_PARTS.map((p) => [p, geo[p]]));
 }
