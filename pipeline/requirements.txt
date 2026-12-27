@@ -1,0 +1,4 @@
+pyarrow
+shapely
+numpy
+scipy
