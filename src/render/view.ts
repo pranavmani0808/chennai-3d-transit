@@ -8,6 +8,31 @@ const STREET = 4;
 type Mode = "free" | "follow" | "cab";
 const FACING = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
 
+/**
+ * A trackpad pinch would magnify the whole page and push the panels off the screen, so it zooms the city instead.
+ * Browser zoom (Cmd or Ctrl with + and -) still enlarges the text. If the page is already magnified, the pinch is left alone so it can be undone.
+ */
+function pinchCityOnly(dom: HTMLElement, speed: number) {
+  const magnified = () => (visualViewport?.scale ?? 1) > 1.01;
+  const stop = (e: Event) => !magnified() && e.preventDefault();
+  // Chrome and Firefox send a pinch as a wheel with Ctrl; the city handles its own.
+  addEventListener("wheel", (e: WheelEvent) => e.ctrlKey && stop(e), { passive: false });
+  // Safari sends its own events. Touch screens send them too, but there the city already follows the fingers.
+  let last = 1;
+  const pinch = (event: Event) => {
+    const e = event as MouseEvent & { scale: number };
+    if (magnified()) return;
+    e.preventDefault();
+    if (e.type === "gesturestart") last = 1;
+    const by = Math.log(e.scale / last);
+    last = e.scale;
+    if (e.target !== dom || navigator.maxTouchPoints || !by) return;
+    // MapControls moves by 0.95 to the power of a tenth of the wheel when Ctrl is down.
+    dom.dispatchEvent(new WheelEvent("wheel", { deltaY: (by * 10) / (Math.log(0.95) * speed), clientX: e.clientX, clientY: e.clientY, ctrlKey: true, cancelable: true }));
+  };
+  for (const name of ["gesturestart", "gesturechange", "gestureend"]) addEventListener(name, pinch, { passive: false });
+}
+
 /** The camera: free over the map, orbiting a followed train, or in its cab. */
 export class View {
   readonly camera = new PerspectiveCamera(45, 1, 1, 400_000);
@@ -36,6 +61,7 @@ export class View {
     c.zoomToCursor = true;
     c.addEventListener("start", () => (this.flight = null));
     this.controls = c;
+    pinchCityOnly(dom, c.zoomSpeed);
   }
 
   get target(): Vector3 {

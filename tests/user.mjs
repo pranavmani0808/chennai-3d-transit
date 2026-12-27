@@ -2,7 +2,7 @@
 // Writes shots/user-*.png to look at.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { preview } from "vite";
 
 await mkdir("shots", { recursive: true });
@@ -13,8 +13,8 @@ const DESK = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 let failed = 0;
 
-async function open(query, options, before) {
-  const page = await browser.newPage(options);
+async function open(query, options, before, engine = browser) {
+  const page = await engine.newPage(options);
   page.setDefaultTimeout(8000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(e.message));
@@ -55,6 +55,8 @@ const layout = async (page) => {
     const out = [];
     for (const [id, r] of all) if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${id} leaves the screen`);
     all.forEach(([a, r], i) => all.slice(i + 1).forEach(([b, s]) => {
+      // On a very low screen the open ticket is meant to lie over the header.
+      if (innerHeight <= 500 && a === "top" && b === "ticket") return;
       if (r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1) out.push(`${a} overlaps ${b}`);
     }));
     const [n, l] = ["#count", "#per-line li"].map((s) => document.querySelector(s).getBoundingClientRect());
@@ -660,6 +662,85 @@ groups.under = async () => {
     await check(`${kind}: no page errors`, () => assert.deepEqual(page.errors, []));
     await page.close();
   }
+};
+
+groups.zoom = async () => {
+  const scale = (page) => page.evaluate(() => visualViewport.scale);
+  const range = (page) => page.evaluate(() => window.__metro.env.range);
+  const places = [["the city", 700, 450], ["the header", 150, 60], ["the map", 1300, 760], ["a button", 80, 180]];
+  await check("trackpad pinch zooms the city, never the page", async () => {
+    const page = await open("t=12:00&q=low", DESK);
+    const cdp = await page.context().newCDPSession(page);
+    const was = await range(page);
+    for (const [name, x, y] of places) {
+      await cdp.send("Input.synthesizePinchGesture", { x, y, scaleFactor: 1.6, relativeSpeed: 800, gestureSourceType: "mouse" });
+      await page.waitForTimeout(500);
+      assert.equal(await scale(page), 1, `the page grew over ${name}`);
+    }
+    assert.ok((await range(page)) < was * 0.8, "the city came closer");
+    await layout(page);
+    await page.close();
+  });
+  await check("touch pinch on a panel does not magnify the page", async () => {
+    const page = await open("t=12:00", PHONE);
+    await page.tap('button[data-tab="ticket"]:visible');
+    const cdp = await page.context().newCDPSession(page);
+    const y = await page.evaluate(() => document.querySelector("#ticket").getBoundingClientRect().top + 60);
+    await cdp.send("Input.synthesizePinchGesture", { x: 190, y, scaleFactor: 2, relativeSpeed: 800, gestureSourceType: "touch" });
+    await page.waitForTimeout(500);
+    assert.equal(await scale(page), 1);
+    await layout(page);
+    await page.close();
+  });
+  // Safari's engine, which sends pinches as gesture events of its own.
+  const safari = await webkit.launch({ executablePath: process.env.WEBKIT }); // WEBKIT: use a copy that is already installed
+  await check("Safari: pinch zooms the city, never the page", async () => {
+    const page = await open("t=12:00&q=low", DESK, null, safari);
+    const was = await range(page);
+    const left = await page.evaluate(() => {
+      const out = [];
+      for (const [x, y] of [[700, 450], [150, 60], [1300, 760]]) for (const [type, by] of [["gesturestart", 1], ["gesturechange", 1.3], ["gesturechange", 1.7], ["gestureend", 1.7]]) {
+        const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+        Object.defineProperty(e, "scale", { value: by });
+        document.elementFromPoint(x, y).dispatchEvent(e);
+        if (!e.defaultPrevented) out.push(`${type} at ${x}`);
+      }
+      return out;
+    });
+    assert.deepEqual(left, [], "Safari would magnify the page");
+    await page.waitForTimeout(800);
+    const now = await range(page);
+    assert.ok(now < was * 0.75 && now > was * 0.45, `${was.toFixed(0)} to ${now.toFixed(0)} m`);
+    await layout(page);
+    await shot(page, "safari");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+  // Browser zoom gives the page fewer, larger pixels.
+  for (const [name, engine] of [["Chrome", browser], ["Safari", safari]])
+    await check(`${name}: panels stay whole at browser zoom 100 to 250%, at two window sizes`, async () => {
+      const page = await open("t=12:00&q=low", DESK, null, engine);
+      const bad = [];
+      for (const [w, h] of [[1440, 900], [1728, 1000]]) for (const z of [1, 1.25, 1.5, 1.75, 2, 2.5]) {
+        await page.setViewportSize({ width: Math.round(w / z), height: Math.round(h / z) });
+        const look = (what) => layout(page).catch((e) => bad.push(`${w}x${h} at ${z * 100}%, ${what}: ${e.message.match(/'[^']+'/g)?.join(" ")}`));
+        await page.evaluate(() => window.__metro.select({ station: "koyambedu" }));
+        await page.waitForTimeout(350);
+        await look("station");
+        await page.click('button[data-tab="ticket"]:visible');
+        await page.waitForTimeout(100);
+        await look("ticket");
+        await page.click("#ticket-close");
+        await page.click("#filters");
+        await page.waitForTimeout(100);
+        await look("filters");
+        await page.click("#filters");
+        await page.evaluate(() => window.__metro.select(null));
+      }
+      assert.deepEqual(bad, []);
+      await page.close();
+    });
+  await safari.close();
 };
 
 const only = process.argv[2];

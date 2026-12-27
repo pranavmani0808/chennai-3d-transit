@@ -18,7 +18,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: #0c1118; }
+/* Fingers scroll the panels but do not magnify the page. */
+html, body { height: 100%; margin: 0; overflow: hidden; touch-action: pan-x pan-y; overscroll-behavior: none; background: #0c1118; }
 h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 #scene { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
@@ -188,7 +189,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #tabs button { flex: 1; min-height: 44px; padding: 0 6px; }
   #ticket, #map { display: none; }
   #count span, #per-line { font-size: 13px; white-space: nowrap; }
-  #ticket, #map, #card, #card.wide { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 160px)); overflow: auto; }
+  #ticket, #map, #card, #card.wide { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 208px)); overflow: auto; }
   #ticket { max-height: calc(100% - var(--foot, 44px) - 172px); }
   [data-tab="ticket"] #ticket, [data-tab="map"] #map { display: block; }
   .set { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -202,7 +203,9 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #debug { bottom: auto; top: 90px; }
 }
 /* On its side: the ticket sits beside the directions. */
-@media (max-height: 500px) and (min-width: 600px) {
+@media (max-height: 500px) and (min-width: 560px) {
+  #top { max-width: min(480px, calc(100% - 110px)); }
+  #card, #card.wide, #map { max-height: calc(100% - var(--foot, 44px) - 160px); }
   #ticket { max-height: calc(100% - var(--foot, 44px) - 88px); z-index: 3; }
   #open { top: var(--gap); }
   #view { top: 84px; max-height: calc(100% - var(--foot, 44px) - 156px); }
@@ -215,7 +218,6 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #fare h3 { margin: 0; }
 }
 @media (max-width: 360px) {
-  #card, #card.wide { max-height: calc(100% - var(--foot, 44px) - 208px); }
   #count i { display: none; }
   #per-line { gap: 7px; }
   #per-line .dot { margin-right: 3px; }
