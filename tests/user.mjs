@@ -51,7 +51,7 @@ const at = (hhmm) => (page) =>
 /** Panels that overlap each other or leave the screen, and page errors. */
 const layout = async (page) => {
   const bad = await page.evaluate(() => {
-    const all = [...document.querySelectorAll(".glass, #credits, #open button")].map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    const all = [...document.querySelectorAll(".glass, #credits, #open button")].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
     const out = [];
     for (const [id, r] of all) if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${id} leaves the screen`);
     all.forEach(([a, r], i) => all.slice(i + 1).forEach(([b, s]) => {
@@ -437,7 +437,7 @@ const groups = {
         if (!(await page.isVisible("#mini"))) hit = await text(page, "#card");
         else await page.touchscreen.tap(b.x + x, b.y + y);
       }
-      assert.match(await text(page, "#card"), /Next trains|Not open yet/);
+      assert.match(await text(page, "#card"), /Next trains|Not open yet|Ticket from here/);
       await layout(page);
       await shot(page, "phone-station");
       const from = page.locator('#card [data-act="from"]');
@@ -613,57 +613,93 @@ groups.limits = async () => {
 };
 
 groups.under = async () => {
-  for (const [kind, options] of [["laptop", DESK], ["phone", PHONE]]) {
-    const page = await open("at=nandanam&t=12:00&q=low", options);
-    await page.evaluate(() => window.__metro.select({ station: "nandanam" }));
-    await check(`${kind}: 2D view shows a train arrive, open its doors and leave`, async () => {
-      assert.match(await text(page, "#card"), /To Airport[\s\S]*To Wimco Nagar Depot[\s\S]*not the exact layout/);
-      await layout(page);
-      await page.evaluate(() => window.__metro.clock.setSpeed(10));
-      const train = () => page.evaluate(() => {
+  const SCREENS = [["laptop", DESK], ["phone", PHONE], ["small phone", { ...PHONE, viewport: { width: 320, height: 568 } }], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }]];
+  await Promise.all(SCREENS.map(async ([kind, options]) => {
+    const page = await open("t=12:00&q=low", options);
+    const slug = kind.replaceAll(" ", "-");
+    const go = async (id) => { await page.evaluate((id) => window.__metro.select({ station: id }), id); await page.waitForTimeout(120); return page.isVisible("#inside"); };
+    /** Every board and train row is clear of the panels and inside the screen. */
+    const clear = async () => {
+      const bad = await page.evaluate(() => {
+        const panels = [...document.querySelectorAll(".glass, #open button, #back")].filter((e) => e.offsetWidth && getComputedStyle(e).visibility === "visible").map((e) => [e.id || e.textContent, e.getBoundingClientRect()]);
         const out = [];
-        for (const g of document.querySelectorAll("#card .trains > g")) {
-          const [, x, y, r] = g.getAttribute("transform").match(/translate\((\S+) (\S+)\) rotate\((\d+)\)/).map(Number);
-          out.push({ id: g.dataset.id, x, y, r, open: Number(g.style.getPropertyValue("--open")) });
+        for (const e of document.querySelectorAll("#inside .board, #inside .platform, #inside .soft, #inside .sign")) {
+          const r = e.getBoundingClientRect();
+          for (const [n, p] of panels) if (r.left < p.right - 1 && p.left < r.right - 1 && r.top < p.bottom - 1 && p.top < r.bottom - 1) out.push(`${e.classList} under ${n}`);
+          if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight) out.push(`${e.classList} off the screen`);
         }
+        const words = [...document.querySelectorAll("#inside .start")], times = [...document.querySelectorAll("#inside .time")];
+        for (const t of times) { const a = t.getBoundingClientRect(); if (a.width && words.some((w) => { const b = w.getBoundingClientRect(); return Math.abs(a.top - b.top) < 4 && b.right > a.left - 2; })) out.push(`${t.textContent} runs into its board`); }
+        for (const r of document.querySelectorAll("#inside .board")) if (r.getBoundingClientRect().height < 14) out.push("board too small");
         return out;
       });
+      assert.deepEqual(bad, []);
+      await layout(page);
+    };
+    await check(`${kind}: opens a station cut open, trains arrive, open their doors and leave`, async () => {
+      assert.ok(await go("nandanam"));
+      assert.match(await page.textContent("#inside svg"), /To Airport[\s\S]*To Wimco Nagar Depot[\s\S]*not the exact layout/);
+      await clear();
+      await page.evaluate(() => window.__metro.clock.setSpeed(10));
       const seen = {};
-      for (let i = 0; i < 480 && Object.values(seen).filter((s) => s.doors && s.xs.at(-1) - s.xs[0]).length < 2; i++) {
-        for (const t of await train()) {
-          const s = (seen[t.id] ??= { xs: [], y: t.y, r: t.r, doors: false });
+      const done = () => Object.values(seen).filter((s) => s.doors && Math.abs(s.xs.at(-1) - s.xs[0]) > 5 && s.left);
+      for (let i = 0; i < 480 && done().length < 2; i++) {
+        const now = await page.evaluate(() => [...document.querySelectorAll("#inside .trains > g")].map((g) => {
+          const [, x, y, dir] = g.getAttribute("transform").match(/translate\((\S+) (\S+)\) scale\((-?1) 1\)/).map(Number);
+          const p = document.querySelector(`#inside .platform[data-row="${g.parentElement.dataset.row}"]`).getBoundingClientRect();
+          return { id: g.dataset.id, x, dir, off: x - (p.left + p.right) / 2, above: p.top - y, open: Number(g.style.getPropertyValue("--open")) };
+        }));
+        for (const t of now) {
+          const s = (seen[`${t.id} ${t.dir}`] ??= { xs: [], dir: t.dir, doors: false });
           s.xs.push(t.x);
-          if (t.open > 0.9) { if (!s.doors && !Object.values(seen).some((o) => o.doors)) await shot(page, `under-${kind}`); s.doors = true; assert.ok(Math.abs(t.x - 190) < 2, `doors open ${t.x - 190} px from the middle`); }
+          assert.ok(Math.abs(t.above) < 4, "stands on its own platform's track");
+          if (t.open > 0.9) { if (!Object.values(seen).some((o) => o.doors)) await shot(page, `inside-${slug}`); s.doors = true; assert.ok(Math.abs(t.off) < 3, `doors open ${t.off} px from the middle`); }
+          else if (s.doors && t.off * t.dir > 20) s.left = true;
         }
         await page.waitForTimeout(100);
       }
-      const full = Object.values(seen).filter((s) => s.doors);
-      assert.ok(full.length >= 2, "two trains stopped");
-      for (const s of full) {
-        const dir = s.r ? -1 : 1;
-        assert.equal(s.y, dir > 0 ? 55 : 85);
-        assert.ok(s.xs.every((x, i) => !i || (x - s.xs[i - 1]) * dir > -0.2), "always moves forward");
-      }
-      return `${full.length} trains, ${new Set(full.map((s) => s.r)).size} directions`;
+      assert.ok(done().length >= 2, "two trains came and left");
+      for (const s of done()) assert.ok(s.xs.every((x, i) => !i || (x - s.xs[i - 1]) * s.dir > -0.2), "always moves forward");
+      return `${done().length} trains, ${new Set(done().map((s) => s.dir)).size} directions`;
     });
-    await check(`${kind}: Central shows both lines, elevated stations none`, async () => {
-      const plans = async (id) => { await page.evaluate((id) => window.__metro.select({ station: id }), id); await page.waitForTimeout(200); return page.locator("#card .plan").count(); };
-      assert.equal(await plans("central"), 2);
-      assert.match(await text(page, "#card"), /Trains end here/i);
-      await shot(page, `under-central-${kind}`);
-      await layout(page);
-      assert.equal(await plans("koyambedu"), 0);
-      const wrong = [];
+    await check(`${kind}: Central shows both lines`, async () => {
+      assert.ok(await go("central"));
+      await page.waitForTimeout(300);
+      assert.match(await page.textContent("#inside svg"), /Platform 5 to Airport[\s\S]*Platform 6 to Wimco Nagar Depot[\s\S]*To St. Thomas Mount[\s\S]*Trains end here/);
+      await shot(page, `inside-central-${slug}`);
+      await clear();
+    });
+    await check(`${kind}: back to the city, in again, and out by closing the card`, async () => {
+      await page.click("#back");
+      assert.equal(await page.isVisible("#inside"), false);
+      assert.match(await text(page, "#card"), /Central[\s\S]*Next trains/);
+      const drawn = () => page.evaluate(() => window.__metro.renderer.info.render.frame);
+      const was = await drawn(); await page.waitForTimeout(300);
+      assert.ok((await drawn()) > was, "the city is drawn again");
+      await page.click('#card [data-act="inside"]');
+      assert.ok(await page.isVisible("#inside"));
+      await page.waitForTimeout(200);
+      const held = await drawn(); await page.waitForTimeout(300);
+      assert.equal(await drawn(), held, "the hidden city is not drawn");
+      await page.click('#card [data-act="to"]');
+      assert.equal(await page.inputValue("#to"), "central");
+      await page.click("#ticket-close");
+      await page.click('#card [data-act="close"]');
+      assert.equal(await page.isVisible("#inside"), false);
+    });
+    if (kind === "laptop") await check("only the underground stations open this view", async () => {
       const ids = await page.evaluate(() => window.__metro.tables.flatMap((t) => t.line.stations.map((s) => [s.id, s.underground && s.stop])));
-      for (const [id, below] of ids) if ((await plans(id)) > 0 !== below && id !== "central") wrong.push(id);
+      const wrong = [];
+      for (const [id, below] of ids) { if ((await go(id)) !== below) wrong.push(id); if (below) await clear(); }
       assert.deepEqual(wrong, []);
-      return `${ids.filter(([, b]) => b).length} underground stops`;
+      await page.click("#whole");
+      assert.equal(await page.isVisible("#inside"), false);
+      return `${new Set(ids.filter(([, b]) => b).map(([id]) => id)).size} stations`;
     });
     await check(`${kind}: no page errors`, () => assert.deepEqual(page.errors, []));
     await page.close();
-  }
+  }));
 };
-
 groups.zoom = async () => {
   const scale = (page) => page.evaluate(() => visualViewport.scale);
   const range = (page) => page.evaluate(() => window.__metro.env.range);

@@ -4,7 +4,7 @@ import { toXZ } from "../sim/geo.ts";
 import { platformOf, terminus } from "../sim/platforms.ts";
 import { planTrip, type Trip } from "../sim/fares.ts";
 import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from "../sim/timetable.ts";
-import { moveTrains, platformsHtml } from "./platforms.ts";
+import { Inside, type Room } from "./inside.ts";
 import type { Quality } from "../render/env.ts";
 
 /** Farther than this from every station (km), someone is not in Chennai. */
@@ -50,6 +50,10 @@ export class Ui {
   private readonly bounds = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
   private picked: Picked = null;
   private sinceText = 1;
+  /** The underground station shown cut open in place of the city. */
+  private below: Station[] | null = null;
+  private readonly cut = new Inside(document.querySelector<SVGSVGElement>("#inside svg")!);
+  private drawn = "";
   /** Where the person said they are. */
   private start: string | null = null;
   /** The station nearest the person, if they shared where they are. */
@@ -284,8 +288,52 @@ export class Ui {
     if (p && this.sheets) this.openTab("none");
     this.card.hidden = !p;
     this.card.scrollTop = 0;
-    this.card.classList.toggle("wide", !!p && "station" in p && this.net.byId.get(p.station)![0].underground);
+    const here = p && "station" in p ? this.net.byId.get(p.station)! : [];
+    this.goInside(here.some((s) => s.underground && s.stop) ? here : null);
     if (p) this.fillCard();
+  }
+
+  /** True while a station drawing covers the city, so the city needn't be drawn. */
+  get inside(): boolean {
+    return !!this.below;
+  }
+
+  private goInside(here: Station[] | null) {
+    this.below = here;
+    document.body.classList.toggle("inside", !!here);
+    $("#inside").hidden = !here;
+    this.drawn = "";
+    this.sinceText = 1;
+  }
+
+  /** The part of the screen the panels leave free, or null while a sheet covers the card. */
+  private room(): Room | null {
+    const [top, card] = [$("#top").getBoundingClientRect(), this.card.getBoundingClientRect()];
+    if (!this.sheets) return { x: top.right, y: 8, w: (card.width ? card.left : $("#map").getBoundingClientRect().left) - top.right, h: innerHeight - $("#credits").offsetHeight - 12 };
+    if (!card.width) return null;
+    const beside = card.left > innerWidth / 3;
+    return { x: 0, y: top.bottom + 4, w: beside ? card.left : innerWidth, h: (beside ? $("#credits").getBoundingClientRect().top : card.top) - top.bottom - 8 };
+  }
+
+  private drawInside() {
+    if (!this.below) return;
+    const room = this.room();
+    const key = room && JSON.stringify([this.below[0].id, room, innerWidth, innerHeight]);
+    if (room && key && key !== this.drawn) {
+      this.drawn = key;
+      this.cut.draw(this.below, room, short, h);
+      $("#back").style.cssText = `top:${room.y + 4}px;right:${innerWidth - room.x - room.w + 8}px`;
+    }
+    const hour = this.clock.time / 3600;
+    $("#inside").classList.toggle("night", hour < 6 || hour > 18.4);
+    this.cut.boards((s, to) => this.nextTimes(s, to, innerWidth < 360 ? 1 : innerWidth < 500 ? 2 : 3) || "No trains now");
+  }
+
+  /** Such as "now, 6, 12 min", or nothing when no train is due. */
+  private nextTimes(s: Station, to: Station, count = 3): string {
+    const next = this.tables.find((t) => t.line === s.line)!.arrivals(s, this.clock.time).filter((a) => a.to === to && a.in < 7200);
+    const times = next.slice(0, count).map((a) => (a.in < 45 ? "now" : String(Math.round(a.in / 60))));
+    return times.length ? `${times.join(", ")}${times[times.length - 1] === "now" ? "" : " min"}` : "";
   }
 
   private fillCard() {
@@ -303,13 +351,7 @@ export class Ui {
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.act;
     this.card.dataset.html = html;
     this.card.innerHTML = html;
-    this.moveTrains();
     if (focused) this.card.querySelector<HTMLElement>(`[data-act="${focused}"]`)?.focus();
-  }
-
-  private moveTrains() {
-    const p = this.picked;
-    if (p && "station" in p && !this.card.hidden) moveTrains(this.card, this.net.byId.get(p.station)!, this.tables);
   }
 
   private trainCard(t: TrainState): string {
@@ -342,22 +384,19 @@ export class Ui {
     const [s] = here;
     const rows = here.flatMap((st) => {
       if (!st.stop) return [];
-      const next = this.tables.find((t) => t.line === st.line)!.arrivals(st, this.clock.time);
-      const ends = [...new Set(next.map((a) => a.to))];
-      return ends.map((to) => {
-        const times = next.filter((a) => a.to === to && a.in < 7200).slice(0, 3).map((a) => (a.in < 45 ? "now" : String(Math.round(a.in / 60))));
-        return times.length ? `<dt><i class="dot" style="--c:${st.line.colour}"></i>${st.line.name} to<b>${h(short(to.name))}</b></dt><dd>${times.join(", ")}${times[times.length - 1] === "now" ? "" : " min"}</dd>` : "";
+      return [1, -1].map((dir) => {
+        const to = terminus(st, dir);
+        const times = to === st ? "" : this.nextTimes(st, to);
+        return times && `<dt><i class="dot" style="--c:${st.line.colour}"></i>${st.line.name} to<b>${h(short(to.name))}</b></dt><dd>${times}</dd>`;
       });
     });
-    const plan = here.filter((x) => x.underground && x.stop).map((x) => platformsHtml(x, short, h)).join("");
     const body = !here.some((x) => x.stop) ? "<p>Not open yet. Trains pass without stopping.</p>" : rows.join("") ? `<p class="kind">Next trains</p><dl>${rows.join("")}</dl>` : "<p>No trains now. Service runs from about 5 AM to 11 PM.</p>";
     return `<header><div><p class="kind">${here.map((x) => `<i class="dot" style="--c:${x.line.colour}"></i>`).join("")}${here.length > 1 ? "Change lines here" : `${s.line.name}, ${s.underground ? "underground" : "elevated"}`}</p>
       <h2>${h(s.name)}</h2>${s.nameTa ? `<p lang="ta">${h(s.nameTa)}</p>` : ""}</div><button type="button" class="close" data-act="close" aria-label="Close">✕</button></header>
       ${this.nearest?.id === id ? `<p class="near">Nearest to you, about ${this.nearest.km < 1 ? `${Math.max(1, Math.round(this.nearest.km * 10)) * 100} m` : `${this.nearest.km.toFixed(1)} km`} away in a straight line</p>` : ""}
-      ${plan}
-      ${body}
-      ${here.some((x) => x.stop) ? `<div class="acts"><button type="button" class="primary" data-act="from">Ticket from here</button><button type="button" data-act="to">Ticket to here</button></div>` : ""}
-      <p class="note">${plan ? "Simple diagram, not the exact layout. Follow the signs at the station. " : ""}Timetable estimate, not live tracking.</p>`;
+      <div class="more">${body}</div>
+      ${here.some((x) => x.stop) ? `<div class="acts"><button type="button" class="primary" data-act="from">Ticket from here</button><button type="button" data-act="to">Ticket to here</button>${!this.below && here.some((x) => x.underground && x.stop) ? `<button type="button" data-act="inside">See inside</button>` : ""}</div>` : ""}
+      <p class="note more">Timetable estimate, not live tracking.</p>`;
   }
 
   private onCard(e: MouseEvent) {
@@ -365,6 +404,10 @@ export class Ui {
     const p = this.picked;
     if (!act || !p) return;
     if (act === "close") return this.act.select(null);
+    if (act === "inside" && "station" in p) {
+      this.goInside(this.net.byId.get(p.station)!);
+      return this.fillCard();
+    }
     if ("station" in p) {
       this.openTicket({ [act]: p.station });
       return;
@@ -399,10 +442,15 @@ export class Ui {
         this.act.flyToStation(best.id);
       } else {
         const { k, ox, oz } = this.scale(r.width, r.height);
+        this.goInside(null);
         this.act.flyTo((px - ox) / k, (py - oz) / k);
       }
     };
-    $("#whole").onclick = () => this.act.wholeCity();
+    $("#whole").onclick = () => {
+      this.goInside(null);
+      this.act.wholeCity();
+    };
+    $("#back").onclick = () => this.goInside(null);
   }
 
   private scale(w: number, ht: number) {
@@ -485,7 +533,7 @@ export class Ui {
   }
 
   update(dt: number): void {
-    this.moveTrains();
+    if (this.below) this.cut.move(this.tables);
     this.sinceText += dt;
     if (this.sinceText < 0.25) return;
     this.sinceText = 0;
@@ -505,6 +553,7 @@ export class Ui {
     if ($("#per-line").dataset.html !== list) $("#per-line").innerHTML = $("#per-line").dataset.html = list;
     $("#closed").hidden = total > 0 || (s >= SERVICE_START && s <= SERVICE_END);
     if (!this.card.hidden) this.fillCard();
+    this.drawInside();
     this.drawMap();
   }
 }

@@ -199,14 +199,17 @@ async function start() {
     vehicles.update(dt, clock.rate, env);
     lamps.update(env);
     rain.update(env, view.camera.position);
-    renderer.info.reset();
-    const level = QUALITY[quality];
-    wet.update(dt, renderer, scene, view.camera, level.mirror);
-    if (view.mode === "free") post.sharp.set(0, 0, 0, 0);
-    else if (view.train) post.sharp.set(view.train.centre.x, view.train.centre.y, view.train.centre.z, 52);
-    if (level.bloom) post.render(real, env);
-    else renderer.render(scene, view.camera);
-    labels.update(env, view.camera, innerWidth, innerHeight, picked && "train" in picked ? viewOf(picked.train) : null);
+    // A station drawing covers the city, so save the work.
+    if (!ui.inside) {
+      renderer.info.reset();
+      const level = QUALITY[quality];
+      wet.update(dt, renderer, scene, view.camera, level.mirror);
+      if (view.mode === "free") post.sharp.set(0, 0, 0, 0);
+      else if (view.train) post.sharp.set(view.train.centre.x, view.train.centre.y, view.train.centre.z, 52);
+      if (level.bloom) post.render(real, env);
+      else renderer.render(scene, view.camera);
+      labels.update(env, view.camera, innerWidth, innerHeight, picked && "train" in picked ? viewOf(picked.train) : null);
+    }
     ui.update(dt);
 
     frames++;
