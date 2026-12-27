@@ -2,9 +2,16 @@
  * The page as laid out. A pinch can leave Safari magnified, even after a restart: panels then hang off the screen and
  * innerWidth no longer matches the layout. So the page is shrunk back to fit what is really on show.
  */
-const scene = () => document.querySelector<HTMLElement>("#scene")!;
-export const width = (): number => scene().clientWidth;
-export const height = (): number => scene().clientHeight;
+let size: [number, number] | null = null;
+const measure = () => {
+  const el = document.querySelector<HTMLElement>("#scene")!;
+  return (size ??= [el.clientWidth, el.clientHeight]);
+};
+/** Kept, because asking the browser makes it lay the page out again. */
+export const width = (): number => measure()[0];
+export const height = (): number => measure()[1];
+// Ahead of every other listener, so they see the new size.
+addEventListener("resize", () => (size = null), true);
 
 let [x, y, scale] = [0, 0, 1];
 
@@ -22,6 +29,7 @@ export function keepWhole(changed: () => void): void {
   const v = visualViewport;
   if (!v) return;
   const fit = () => {
+    size = null;
     const on = v.scale > 1.001;
     [x, y, scale] = on ? [v.offsetLeft, v.offsetTop, v.scale] : [0, 0, 1];
     document.body.style.transform = on ? `translate(${x}px, ${y}px) scale(${1 / scale})` : "";

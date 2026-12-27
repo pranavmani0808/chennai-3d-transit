@@ -5,6 +5,8 @@ export type Quality = "high" | "medium" | "low";
 
 export interface QualityLevel {
   pixelRatio: number;
+  /** Most pixels to draw (millions): a full-screen window on a sharp display has more than it needs. */
+  pixels: number;
   shadowMap: number;
   bloom: boolean;
   /** Detailed tiles load within this distance of the view (m). */
@@ -23,9 +25,9 @@ export interface QualityLevel {
 }
 
 export const QUALITY: Record<Quality, QualityLevel> = {
-  high: { pixelRatio: 1.75, shadowMap: 2048, bloom: true, detail: 1100, city: "1000", trees: 1, vehicles: 1400, rain: 9000, clouds: 18, mirror: true, lens: true },
-  medium: { pixelRatio: 1.25, shadowMap: 1024, bloom: true, detail: 750, city: "1000", trees: 0.6, vehicles: 800, rain: 5000, clouds: 0, mirror: true, lens: false },
-  low: { pixelRatio: 1, shadowMap: 0, bloom: false, detail: 420, city: "500", trees: 0.3, vehicles: 300, rain: 2000, clouds: 0, mirror: false, lens: false },
+  high: { pixelRatio: 1.75, pixels: 4.5, shadowMap: 2048, bloom: true, detail: 1100, city: "1000", trees: 1, vehicles: 1400, rain: 9000, clouds: 18, mirror: true, lens: true },
+  medium: { pixelRatio: 1.25, pixels: 3, shadowMap: 1024, bloom: true, detail: 750, city: "1000", trees: 0.6, vehicles: 800, rain: 5000, clouds: 0, mirror: true, lens: false },
+  low: { pixelRatio: 1, pixels: 2, shadowMap: 0, bloom: false, detail: 420, city: "500", trees: 0.3, vehicles: 300, rain: 2000, clouds: 0, mirror: false, lens: false },
 };
 
 /** What every part of the scene reads each frame. */

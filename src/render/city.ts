@@ -223,10 +223,22 @@ export class City {
       if (t.state === "far" && d <= reach) want.push([d, t]);
     }
     want.sort((a, b) => a[0] - b[0]);
-    for (const [, t] of want.slice(0, MAX_LOADING - loading)) {
-      t.state = "loading";
-      this.worker.postMessage({ key: t.key, url: new URL(`${this.base}tiles/${t.key}.bin`, location.href).href, trees: this.level.trees } satisfies TileRequest);
-    }
+    for (const [, t] of want.slice(0, MAX_LOADING - loading)) this.fetch(t);
+  }
+
+  /** Bring in one detailed square, so its materials are ready before anyone flies down to it. */
+  async sample(): Promise<void> {
+    const t = this.tiles.get("0_0") ?? [...this.tiles.values()].find((x) => x.state === "far");
+    if (t?.state !== "far") return;
+    this.fetch(t);
+    for (let i = 0; i < 100 && this.loading && !t.packed; i++) await new Promise((r) => setTimeout(r, 30));
+    if (t.packed) this.show(t, t.packed);
+    t.packed = undefined;
+  }
+
+  private fetch(t: Tile) {
+    t.state = "loading";
+    this.worker.postMessage({ key: t.key, url: new URL(`${this.base}tiles/${t.key}.bin`, location.href).href, trees: this.level.trees } satisfies TileRequest);
   }
 
   get loading(): boolean {

@@ -88,7 +88,7 @@ export class Wet {
             vec3 eye = normalize(cameraPosition - vAt);
             float fres = 0.04 + 0.96 * pow(1.0 - clamp(eye.y, 0.0, 1.0), 4.0);
             vec2 muv = vMirror.xy / max(vMirror.w, 1e-4) + slope * 0.9;
-            vec3 seen = uMirrorOn > 0.5 ? texture2D(uMirror, clamp(muv, 0.0, 1.0)).rgb : ${lake ? "fogColor" : "fogColor * 0.8"};
+            vec3 seen = mix(${lake ? "fogColor" : "fogColor * 0.8"}, texture2D(uMirror, clamp(muv, 0.0, 1.0)).rgb, uMirrorOn);
             outgoingLight = mix(outgoingLight, seen, clamp(wet * fres * 1.15, 0.0, 0.92));
             outgoingLight += wet * max(0.0, slope.x + slope.y) * 0.35 * fogColor;
           }
@@ -98,8 +98,19 @@ export class Wet {
     mat.customProgramCacheKey = () => (lake ? "lake" : "wet-street");
   }
 
+  /** Draw one reflection, so its effects are ready. */
+  warm(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera): void {
+    const { env } = this;
+    const was = env.altitude;
+    env.altitude = 0;
+    this.uniforms.uMirrorOn.value = 1;
+    this.update(1 / 60, renderer, scene, camera, true, true);
+    this.uniforms.uMirrorOn.value = 0;
+    env.altitude = was;
+  }
+
   /** Step the ripples and draw the mirrored scene. Call before the main render. */
-  update(dt: number, renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, mirror: boolean): void {
+  update(dt: number, renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, mirror: boolean, water: boolean): void {
     const { env } = this;
     this.uniforms.uWet.value = env.rain;
     const near = env.altitude < 350 && !env.underground;
@@ -118,8 +129,11 @@ export class Wet {
       renderer.setRenderTarget(was);
     }
     this.uniforms.uRipple.value = this.a.texture;
-    const on = mirror && near;
-    this.uniforms.uMirrorOn.value = on ? 1 : 0;
+    // Drawing the scene twice is dear, so only where something wet shows it.
+    const want = mirror && near && (water || env.rain > 0.02) ? 1 : 0;
+    const shown = this.uniforms.uMirrorOn;
+    shown.value = near ? shown.value + Math.sign(want - shown.value) * Math.min(Math.abs(want - shown.value), dt * 2) : 0;
+    const on = shown.value > 0;
     this.uniforms.uMirror.value = this.reflector.getRenderTarget().texture;
     if (!on) return;
     // Reflector draws the mirrored view when asked to render; nothing here is drawn on screen itself.

@@ -7,6 +7,7 @@ import type { Wet } from "./wet.ts";
 const STREET = ["#54585e", "#54585e", "#595d62", "#63666a", "#6d6f71"].map((c) => new Color(c));
 
 const HORIZON = 300_000;
+const SHORE = 400;
 
 const flat = (color: string, extra = {}) => new MeshStandardMaterial({ color, roughness: 0.95, depthTest: false, depthWrite: false, ...extra });
 
@@ -16,6 +17,8 @@ export class Ground {
   private readonly streets = flat("#ffffff", { vertexColors: true });
   private readonly water = flat("#4f8296", { roughness: 0.25, metalness: 0.1 });
   private readonly base: MeshStandardMaterial;
+  /** Squares with a shore in them. */
+  private readonly shores = new Set<string>();
 
   constructor(wet: Wet) {
     wet.apply(this.water, true);
@@ -41,8 +44,20 @@ export class Ground {
       fetch(`${base}water.json`).then((r) => r.json() as Promise<number[][][]>),
       gunzip(`${base}roads.bin`),
     ]);
+    for (const [o] of water)
+      for (let i = 0; i < o.length; i += 2) {
+        const [bx, bz] = [o[(i + 2) % o.length], o[(i + 3) % o.length]];
+        const n = Math.ceil(Math.hypot(bx - o[i], bz - o[i + 1]) / (SHORE / 2)) || 1;
+        for (let k = 0; k < n; k++) this.shores.add(`${Math.floor((o[i] + ((bx - o[i]) * k) / n) / SHORE)}_${Math.floor((o[i + 1] + ((bz - o[i + 1]) * k) / n) / SHORE)}`);
+      }
     this.add(waterGeometry(water), this.water, FLAT.water);
     this.add(streetGeometry(roads), this.streets, FLAT.streets);
+  }
+
+  /** Is there water close enough to see reflections in? */
+  nearWater(x: number, z: number): boolean {
+    for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (this.shores.has(`${Math.floor(x / SHORE) + i}_${Math.floor(z / SHORE) + j}`)) return true;
+    return false;
   }
 
   update(env: Env): void {

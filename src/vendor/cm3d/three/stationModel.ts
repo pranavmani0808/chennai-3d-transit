@@ -555,20 +555,31 @@ export type TrackFrame = (x: number) => { px: number; pz: number; tx: number; tz
  */
 export function bendToTrack(geo: BufferGeometry, frame: TrackFrame, maxDx = 3): BufferGeometry {
   const g = subdivideAlongX(geo, maxDx);
+  bendInto(g, g, frame, 0);
+  return g;
+}
+
+/** Write `straight`, already subdivided, into `g` bent to the track and raised by `y`. */
+export function bendInto(g: BufferGeometry, straight: BufferGeometry, frame: TrackFrame, y: number): void {
   const pos = g.getAttribute("position") as BufferAttribute;
   const nor = g.getAttribute("normal") as BufferAttribute | undefined;
+  const [from, facing] = [straight.getAttribute("position"), straight.getAttribute("normal")];
+  // Many corners share a place along the track.
+  const frames = new Map<number, ReturnType<TrackFrame>>();
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const f = frame(x);
+    const x = from.getX(i);
+    const z = from.getZ(i);
+    let f = frames.get(x);
+    if (!f) frames.set(x, (f = frame(x)));
     // Right of the tangent (tx, tz) is (-tz, tx).
-    pos.setXYZ(i, f.px - f.tz * z, pos.getY(i), f.pz + f.tx * z);
+    pos.setXYZ(i, f.px - f.tz * z, from.getY(i) + y, f.pz + f.tx * z);
     if (nor) {
-      const nx = nor.getX(i);
-      const nz = nor.getZ(i);
-      nor.setXYZ(i, f.tx * nx - f.tz * nz, nor.getY(i), f.tz * nx + f.tx * nz);
+      const nx = facing.getX(i);
+      const nz = facing.getZ(i);
+      nor.setXYZ(i, f.tx * nx - f.tz * nz, facing.getY(i), f.tz * nx + f.tx * nz);
     }
   }
+  pos.needsUpdate = true;
+  if (nor) nor.needsUpdate = true;
   g.computeBoundingSphere();
-  return g;
 }

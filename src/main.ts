@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, Mesh, PCFShadowMap, Scene, Vector3, WebGLRenderer } from "three";
+import { ACESFilmicToneMapping, Mesh, PCFShadowMap, Scene, Vector3, WebGLRenderer, type Object3D, type PerspectiveCamera } from "three";
 import { chennaiNow, SimClock } from "./sim/clock.ts";
 import { buildNetwork, type MetroJson } from "./sim/network.ts";
 import { LineTimetable, type TrainState } from "./sim/timetable.ts";
@@ -33,7 +33,9 @@ async function start() {
   if (!(quality in QUALITY)) quality = "high";
 
   const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
-  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  // The other levels smooth edges in their own buffer; doing it twice costs time for nothing.
+  const smooth = quality === "low";
+  const renderer = new WebGLRenderer({ canvas, antialias: smooth, powerPreference: "high-performance" });
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.88;
   renderer.shadowMap.enabled = true;
@@ -83,10 +85,11 @@ async function start() {
   let resized = true;
 
   const viewOf = (t: TrainState): TrainView => trains.views.find((v) => v.state === t)!;
+  const sharp = () => Math.min(devicePixelRatio, QUALITY[quality].pixelRatio, Math.sqrt((QUALITY[quality].pixels * 1e6) / (width() * height())));
   const setQuality = (q: Quality) => {
     quality = q;
     const level = QUALITY[q];
-    ratio = sharpest = Math.min(devicePixelRatio, level.pixelRatio);
+    ratio = sharpest = sharp();
     before = 0;
     resized = true;
     sky.setShadows(level.shadowMap);
@@ -181,6 +184,31 @@ async function start() {
   view.arrive();
   if (!at && (!query.has("shot") || query.has("ask"))) ui.askWhere();
 
+  // Draw everything once behind the loading screen. The graphics card prepares each effect on first sight, which would stop the picture later.
+  await city.sample();
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(width(), height(), false);
+  post.resize(Math.round(width() * ratio), Math.round(height() * ratio));
+  const draw = (s: Scene, c: PerspectiveCamera) => (smooth ? renderer.render(s, c) : post.plain(s, c));
+  for (const x of tables) x.update(clock.time);
+  view.update(0, env);
+  sky.update(0, clock.time / 3600, raining, view.camera);
+  sky.relight(renderer);
+  const hidden: [Object3D, boolean, boolean][] = [];
+  scene.traverse((o) => {
+    hidden.push([o, o.visible, o.frustumCulled]);
+    o.visible = true;
+    o.frustumCulled = false;
+  });
+  if (QUALITY[quality].mirror) wet.warm(renderer, scene, view.camera);
+  draw(scene, view.camera);
+  if (QUALITY[quality].bloom) post.render(0, env);
+  for (const [o, v, c] of hidden) [o.visible, o.frustumCulled] = [v, c];
+  progress(0.9);
+  const deep = net.lines[0].stations.find((s) => s.underground)!;
+  await hall.warm(deep, clock.time, tables[0].trains, lent, draw);
+  renderer.debug.checkShaderErrors = false;
+
   const debug = query.has("debug") ? document.querySelector<HTMLElement>("#debug")! : null;
   if (debug) debug.hidden = false;
   let frames = 0;
@@ -207,6 +235,10 @@ async function start() {
     trains.update(dt, env, indoors ? hall.camera.position : view.camera.position);
     if (resized) {
       resized = false;
+      // A bigger window may need fewer pixels per point. Keep any step down made for speed.
+      const now = sharp();
+      ratio = Math.min(now, ratio === sharpest ? now : ratio);
+      sharpest = now;
       renderer.setPixelRatio(ratio);
       renderer.setSize(width(), height(), false);
       post.resize(Math.round(width() * ratio), Math.round(height() * ratio));
@@ -228,15 +260,17 @@ async function start() {
       const time = clock.time - was;
       hall.update(dt, time < 0 || time > 30 ? 0 : time, tables.flatMap((t) => t.trains));
       renderer.info.reset();
-      renderer.render(hall.scene, hall.camera);
+      if (smooth) renderer.render(hall.scene, hall.camera);
+      else post.plain(hall.scene, hall.camera);
     } else if (!ui.inside) {
       renderer.info.reset();
       const level = QUALITY[quality];
-      wet.update(dt, renderer, scene, view.camera, level.mirror);
+      wet.update(dt, renderer, scene, view.camera, level.mirror, ground.nearWater(env.focus.x, env.focus.z) || ground.nearWater(view.camera.position.x, view.camera.position.z));
       if (view.mode === "free") post.sharp.set(0, 0, 0, 0);
       else if (view.train) post.sharp.set(view.train.centre.x, view.train.centre.y, view.train.centre.z, 52);
       if (level.bloom) post.render(real, env);
-      else renderer.render(scene, view.camera);
+      else if (smooth) renderer.render(scene, view.camera);
+      else post.plain(scene, view.camera);
       labels.update(env, view.camera, width(), height(), picked && "train" in picked ? viewOf(picked.train) : null);
     }
     ui.update(dt);
@@ -266,7 +300,7 @@ async function start() {
     stats.ready = shown > 3 && !city.loading;
   };
   const stats = { ready: false, fps: 0, calls: 0, triangles: 0, ratio };
-  if (debug || query.has("shot")) Object.assign(window, { __metro: { stats, clock, view, hall, env, tables, trains, select, renderer, chennaiNow } });
+  if (debug || query.has("shot")) Object.assign(window, { __metro: { stats, clock, view, hall, env, tables, trains, select, renderer, chennaiNow, QUALITY, setQuality, city, sky, vehicles, post } });
   renderer.setAnimationLoop(frame);
 }
 

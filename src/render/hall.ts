@@ -1,11 +1,11 @@
 import {
-  BoxGeometry, BufferAttribute, CanvasTexture, CapsuleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight, InstancedMesh, MathUtils, Matrix4, Mesh, MeshBasicMaterial,
+  BoxGeometry, BufferAttribute, CanvasTexture, CapsuleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, HemisphereLight, InstancedMesh, MathUtils, Matrix4, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, PMREMGenerator, Quaternion, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, Vector3, type BufferGeometry, type Material, type Object3D, type WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { bendToTrack } from "../vendor/cm3d/three/stationModel.ts";
+import { bendInto, subdivideAlongX } from "../vendor/cm3d/three/stationModel.ts";
 import { ensureFontsLoaded, makeStationSignTexture } from "../vendor/cm3d/three/textures.ts";
 import type { Station } from "../sim/network.ts";
 import { Crowd, ESCALATOR, type Person } from "../sim/crowd.ts";
@@ -70,7 +70,9 @@ export class Hall {
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(52, 1, 0.2, 900);
   private readonly controls: OrbitControls;
-  private readonly built = new Group();
+  private readonly shapes: { straight: BufferGeometry; mesh: Mesh }[] = [];
+  private readonly name = new MeshBasicMaterial();
+  private named: Promise<void> = Promise.resolve();
   private readonly sun = new DirectionalLight("#fff6e6", 1.5);
   private readonly mats;
   readonly crowd = new Crowd();
@@ -107,7 +109,7 @@ export class Hall {
     Object.assign(this.sun.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 60 });
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.04;
-    this.scene.add(new HemisphereLight("#ffffff", "#8c8a86", 1.15), this.sun, this.sun.target, this.built);
+    this.scene.add(new HemisphereLight("#ffffff", "#8c8a86", 1.15), this.sun, this.sun.target);
     this.mats = {
       floor: new MeshStandardMaterial({ map: tileTexture(4, "#a9a9a6", "#7f7f7c", 9000), roughness: 0.22, metalness: 0.05 }),
       wall: new MeshStandardMaterial({ map: tileTexture(8, "#efece2", "#c4c0b4", 0), roughness: 0.25 }),
@@ -154,6 +156,7 @@ export class Hall {
     c.enabled = false;
     c.addEventListener("start", () => (this.flight = null));
     this.controls = c;
+    this.build();
   }
 
   /** Build the hall for a station if it isn't up already, and stand on the platform for trains in this direction. */
@@ -166,7 +169,7 @@ export class Hall {
       const turn = s.line.alignment.heading(s.d);
       this.frame.makeRotationY(turn).setPosition(s.x, s.rail, s.z);
       this.inverse.copy(this.frame).invert();
-      this.build(s);
+      this.bend(s);
       this.crowd.reset(s, time, trains);
     }
     // Trains going up the line keep left, and people stand on that side.
@@ -179,6 +182,17 @@ export class Hall {
       this.controls.target.copy(flight.target);
       this.flight = null;
     } else this.flight = flight;
+  }
+
+  /** Get everything ready while the app loads, so the first visit doesn't stop the picture. */
+  async warm(s: Station, time: number, trains: TrainState[], borrowed: Object3D[], draw: (scene: Scene, camera: PerspectiveCamera) => void): Promise<void> {
+    const home = borrowed.map((o) => o.parent!);
+    this.open(s, 1, borrowed, time, trains);
+    this.update(0, 0, trains);
+    await this.named;
+    draw(this.scene, this.camera);
+    this.close();
+    borrowed.forEach((o, i) => home[i].add(o));
   }
 
   close(): void {
@@ -310,34 +324,19 @@ export class Hall {
     }
   }
 
-  private build(s: Station) {
-    for (const o of [...this.built.children] as Mesh[]) {
-      o.geometry.dispose();
-      if (o.userData.own) {
-        const m = o.material as MeshBasicMaterial;
-        m.map?.dispose();
-        m.dispose();
-      }
-    }
-    this.built.clear();
-    const { alignment } = s.line;
-    const frame = (x: number) => {
-      const p = alignment.point(s.d + x);
-      const t = alignment.tangent(s.d + x);
-      return { px: p.x, pz: p.z, tx: t.x, tz: t.z };
-    };
-    const add = (parts: BufferGeometry[], mat: Material, { cast = false, own = false, order = 0 } = {}) => {
-      const mesh = new Mesh(bendToTrack(mergeGeometries(parts)!, frame).translate(0, s.rail, 0), mat);
+  /** The hall, built straight once; `bend` lays it along each station's track. */
+  private build() {
+    const add = (parts: BufferGeometry[], mat: Material, { cast = false, order = 0 } = {}) => {
+      const straight = subdivideAlongX(mergeGeometries(parts)!, 3);
+      const mesh = new Mesh(straight.clone(), mat);
       mesh.castShadow = cast;
       mesh.receiveShadow = !(mat instanceof MeshBasicMaterial);
       mesh.renderOrder = order;
-      mesh.userData.own = own;
       mesh.frustumCulled = false;
-      this.built.add(mesh);
+      this.shapes.push({ straight, mesh });
+      this.scene.add(mesh);
     };
     const m = this.mats;
-    m.colour.color.set(s.line.colour);
-    m.strip.color.set(s.line.colour).multiplyScalar(1.3);
     const both = (f: (z: 1 | -1) => BufferGeometry[]) => SIDES.flatMap(f);
 
     const LONG = L + 6;
@@ -430,24 +429,34 @@ export class Hall {
         for (const e of SIDES) planes.push(new PlaneGeometry(4.4, 0.756).rotateY((e * Math.PI) / 2).translate(x + e * 0.09, P + 3.35, z * 6.6).toNonIndexed());
         cases.push(box(x - 0.08, x + 0.08, P + 2.94, P + 3.76, z * 6.6 - 2.24, z * 6.6 + 2.24), ...[-1.8, 1.8].map((k) => box(x - 0.03, x + 0.03, P + 3.76, TOP, z * 6.6 + k - 0.03, z * 6.6 + k + 0.03)));
       }
-      this.signs[i].said = "";
-      const mat = new MeshBasicMaterial({ map: this.signs[i].map });
-      const mesh = new Mesh(bendToTrack(mergeGeometries(planes)!, frame).translate(0, s.rail, 0), mat);
-      this.built.add(mesh);
+      add(planes, new MeshBasicMaterial({ map: this.signs[i].map }));
       add(cases, m.dark);
     });
-    void this.names(s, add);
+    // Station name in English and Tamil along both walls.
+    add(SIDES.flatMap((z) => [-31, -11, 9, 29].map((x) => new PlaneGeometry(5.6, 1.4).rotateY(z > 0 ? Math.PI : 0).translate(x, P + 2.35, z * (WALL - 0.06)).toNonIndexed())), this.name);
+  }
+
+  private bend(s: Station) {
+    const { alignment } = s.line;
+    const frame = (x: number) => {
+      const p = alignment.point(s.d + x);
+      const t = alignment.tangent(s.d + x);
+      return { px: p.x, pz: p.z, tx: t.x, tz: t.z };
+    };
+    for (const { straight, mesh } of this.shapes) bendInto(mesh.geometry, straight, frame, s.rail);
+    this.mats.colour.color.set(s.line.colour);
+    this.mats.strip.color.set(s.line.colour).multiplyScalar(1.3);
+    this.named = this.write(s);
     this.sun.position.set(4, 26, 3).applyMatrix4(this.frame);
     this.sun.target.position.set(0, 0, 0).applyMatrix4(this.frame);
   }
 
-  /** Station name in English and Tamil along both walls. */
-  private async names(s: Station, add: (parts: BufferGeometry[], mat: Material, o?: { own?: boolean }) => void) {
+  private async write(s: Station) {
+    this.name.visible = false;
     await ensureFontsLoaded();
     if (this.station !== s) return;
-    const map = makeStationSignTexture(s.name, s.nameTa, s.line.colour, true);
-    const boards = SIDES.flatMap((z) => [-31, -11, 9, 29].map((x) => new PlaneGeometry(5.6, 1.4).rotateY(z > 0 ? Math.PI : 0).translate(x, P + 2.35, z * (WALL - 0.06)).toNonIndexed()));
-    add(boards, new MeshBasicMaterial({ map }), { own: true });
+    this.name.map?.dispose();
+    this.name.map = makeStationSignTexture(s.name, s.nameTa, s.line.colour, true);
+    this.name.needsUpdate = this.name.visible = true;
   }
 }
-

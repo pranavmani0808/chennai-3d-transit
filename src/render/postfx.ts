@@ -98,7 +98,7 @@ export class PostFx {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
-    this.target = new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: 4, depthTexture: new DepthTexture(4, 4, FloatType) });
+    this.target = new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: 2, depthTexture: new DepthTexture(4, 4, FloatType) });
     this.clean = new WebGLRenderTarget(4, 4, { type: HalfFloatType, depthBuffer: false });
     this.lens = new ShaderMaterial({
       uniforms: {
@@ -123,14 +123,23 @@ export class PostFx {
   resize(w: number, h: number): void {
     this.target.setSize(w, h);
     this.clean.setSize(w, h);
-    // Half-resolution bloom: the blur hides the difference.
-    this.bloom.setSize(w / 2, h / 2);
+    // Quarter-resolution bloom: the blur hides the difference.
+    this.bloom.setSize(w / 4, h / 4);
     this.output.setSize(w, h);
   }
 
   /** Forget the last view, so a jump cut isn't blurred. */
   cut(): void {
     this.fresh = true;
+  }
+
+  /** Any scene with smooth edges and no effects. */
+  plain(scene: Scene, camera: PerspectiveCamera): void {
+    const { renderer } = this;
+    renderer.setRenderTarget(this.target);
+    renderer.render(scene, camera);
+    this.output.render(renderer, this.target, this.target, 0, false);
+    renderer.setRenderTarget(null);
   }
 
   render(dt: number, env: Env): void {
