@@ -399,14 +399,15 @@ export class Ui {
   private towards(s: Station, dir: 1 | -1): string {
     if (terminus(s, dir) === s) return "Trains end here";
     const n = platformOf(s, dir);
-    return `${n ? `Platform ${n} to` : "To"} ${short(terminus(s, dir).name)}`;
+    // Phones have no room for the number; the board in the hall shows it.
+    return `${n && innerWidth > 480 ? `Platform ${n} to` : "To"} ${short(terminus(s, dir).name)}`;
   }
 
   /** What is happening at a platform now, in a few words. */
   private doing(s: Station, dir: 1 | -1): string {
     const t = this.tables.find((x) => x.line === s.line)!.trains.filter((x) => x.running && x.dir === dir && Math.abs(x.d - s.d) < 700).sort((a, b) => Math.abs(a.d - s.d) - Math.abs(b.d - s.d))[0];
     const past = t ? (t.d - s.d) * dir : 0;
-    if (t && Math.abs(past) < 1 && t.phase !== "moving") return t.door > 0.9 ? "Doors open, get on or off" : "At the platform, doors closed";
+    if (t && Math.abs(past) < 1 && t.phase !== "moving") return t.door > 0.9 ? "Doors open" : "Train waiting";
     if (t && past < 0 && t.next === s && t.nextIn < 40) return "Train arriving";
     if (t && past > 0 && past < 160 && t.phase === "moving") return "Train leaving";
     if (terminus(s, dir) === s) return "Waiting for a train";

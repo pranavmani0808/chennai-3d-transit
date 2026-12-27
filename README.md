@@ -25,6 +25,7 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 - `pipeline/`: Python that turns OpenStreetMap and Overture data into the small files in `public/data/` (`npm run data`).
 - `pipeline/bake_*`: exports the coaches and stations and bakes their soft shading in Blender (`npm run bake`).
   Run it again after changing either model; it needs `pip install bpy`.
+- `src/render/hall.ts`, `src/sim/crowd.ts`: the 3D platform hall of an underground station and its sample passengers. The live trains are lent to it while it is open.
 - `pipeline/entrance.py`: models the street entrance of the underground stations in Blender (`npm run entrance`).
 - `src/sim/`: timetable, fares, clock, suspension and road traffic. No graphics, and everything about trains follows from the clock.
 - `src/render/`: Three.js scene. `env.ts` holds the quality levels.

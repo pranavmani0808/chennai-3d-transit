@@ -640,6 +640,7 @@ groups.under = async () => {
       assert.ok(await go("nandanam"));
       await page.waitForTimeout(500);
       await layout(page);
+      assert.deepEqual(await page.$$eval("#platforms b, #platforms span", (all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent)), [], "platform names are cut off");
       const now = () => page.evaluate(() => {
         const { hall, tables } = window.__metro;
         const count = (d) => hall.crowd.people.filter((p) => p.side === 0 && p.doing === d).length;
@@ -650,7 +651,7 @@ groups.under = async () => {
       });
       const seen = { said: [], off: 0, on: 0, before: 0, through: 0 };
       await page.evaluate(() => window.__metro.clock.setSpeed(10));
-      const want = ["Train arriving", "Doors open, get on or off", "Train leaving", "Next train in"];
+      const want = ["Train arriving", "Doors open", "Train leaving", "Next train in"];
       for (let i = 0; i < 900 && !(seen.said.length === 4 && seen.off); i++) {
         const n = await now();
         const w = want[seen.said.length];

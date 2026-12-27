@@ -136,6 +136,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
 #platforms { position: absolute; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 #platforms button { min-width: 0; min-height: 50px; padding: 5px 10px; text-align: left; background: rgb(13 18 26 / 0.9); color: var(--text); border-left: 5px solid var(--c); line-height: 1.3; }
 #platforms button[aria-pressed="true"] { border-color: var(--accent); border-left-color: var(--c); }
+#platforms::after { content: "Sample station, not the exact layout"; grid-column: 1 / -1; justify-self: center; padding: 2px 9px; border-radius: 6px; background: rgb(13 18 26 / 0.82); font-size: 12px; }
 #platforms b, #platforms span { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
 #platforms span { color: #ffd257; font-size: 13px; font-weight: 500; }
 .sky-a { stop-color: var(--sky-a); } .sky-b { stop-color: var(--sky-b); }
@@ -245,6 +246,8 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #fare h3 { margin: 0; }
 }
 @media (max-width: 360px) {
+  #platforms b { font-size: 12.5px; white-space: normal; }
+  #platforms button { padding: 5px 7px; }
   #count i { display: none; }
   #per-line { gap: 7px; }
   #per-line .dot { margin-right: 3px; }
