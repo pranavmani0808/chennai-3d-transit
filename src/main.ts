@@ -72,13 +72,17 @@ async function start() {
   let raining = false;
   let picked: Picked = null;
   let ratio = 1;
+  let sharpest = 1;
+  /** Frame rate when the picture was last made less sharp. Infinity: that did not help, so don't. */
+  let before = 0;
   let resized = true;
 
   const viewOf = (t: TrainState): TrainView => trains.views.find((v) => v.state === t)!;
   const setQuality = (q: Quality) => {
     quality = q;
     const level = QUALITY[q];
-    ratio = Math.min(devicePixelRatio, level.pixelRatio);
+    ratio = sharpest = Math.min(devicePixelRatio, level.pixelRatio);
+    before = 0;
     resized = true;
     sky.setShadows(level.shadowMap);
     sky.setClouds(level.clouds);
@@ -219,8 +223,11 @@ async function start() {
       if (debug) debug.textContent = `${fps.toFixed(0)} fps  ${quality} @${ratio.toFixed(2)}\n${renderer.info.render.calls} draws  ${(renderer.info.render.triangles / 1e6).toFixed(2)}M tris\n${renderer.info.memory.geometries} geometries  ${renderer.info.memory.textures} textures\nview ${env.range.toFixed(0)} m`;
       // Trade sharpness for speed when a device can't keep up.
       slow = fps < (quality === "low" ? 28 : 50) && !document.hidden ? slow + 1 : 0;
-      if (slow >= 5 && ratio > 0.8 && !query.has("shot")) {
-        ratio = Math.max(0.8, ratio - 0.25);
+      if (slow >= 5 && ratio > 0.8 && before < Infinity && !query.has("shot")) {
+        // No faster than before the last step: the browser is holding the rate down (a low battery does), so stay sharp.
+        const held = fps < before + 3;
+        ratio = held ? sharpest : Math.max(0.8, ratio - 0.25);
+        before = held ? Infinity : fps;
         resized = true;
         slow = 0;
       }
