@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, ExtrudeGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, type Material } from "three";
+import { BufferAttribute, BufferGeometry, Color, CylinderGeometry, ExtrudeGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, type LineSegments, type Material, type Vector3 } from "three";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { Line2 } from "three/addons/lines/Line2.js";
@@ -9,6 +9,7 @@ import { outsideHalls, UG_HALL_END } from "../vendor/cm3d/three/tunnelLayout.ts"
 import { chunkRanges, composeMatrix, rectProfile, sweepProfile, type ProfilePoint } from "../vendor/cm3d/utils/geometry.ts";
 import type { Line, Network } from "../sim/network.ts";
 import { FLAT, type Env } from "./env.ts";
+import { CONTACT, Fastenings, hanger, mast, wireMaterial, wireMesh, wires, type Support } from "./trackside.ts";
 import { sobelNormal } from "./textures.ts";
 
 export const TRACK_CENTRES = 4.2;
@@ -29,6 +30,12 @@ const DECK: ProfilePoint[] = [
   { l: VIADUCT.halfWidth, y: -0.78 }, { l: VIADUCT.halfWidth, y: VIADUCT.parapet }, { l: VIADUCT.halfWidth - 0.24, y: VIADUCT.parapet },
   { l: VIADUCT.halfWidth - 0.24, y: VIADUCT.deckTop }, { l: -(VIADUCT.halfWidth - 0.24), y: VIADUCT.deckTop },
   { l: -(VIADUCT.halfWidth - 0.24), y: VIADUCT.parapet }, { l: -VIADUCT.halfWidth, y: VIADUCT.parapet }, { l: -VIADUCT.halfWidth, y: -0.78 }, { l: -4, y: -0.98 },
+];
+
+/** A flat-bottomed rail: head, web and foot. */
+const RAIL: ProfilePoint[] = [
+  { l: -0.075, y: -0.2 }, { l: 0.075, y: -0.2 }, { l: 0.075, y: -0.187 }, { l: 0.012, y: -0.165 }, { l: 0.012, y: -0.05 }, { l: 0.036, y: -0.035 }, { l: 0.036, y: 0 },
+  { l: -0.036, y: 0 }, { l: -0.036, y: -0.035 }, { l: -0.012, y: -0.05 }, { l: -0.012, y: -0.165 }, { l: -0.075, y: -0.187 },
 ];
 
 type Kind = "viaduct" | "trough" | "tunnel";
@@ -66,15 +73,6 @@ function pier(height: number): BufferGeometry {
   return mergeGeometries([col.toNonIndexed(), head])!;
 }
 
-/** Overhead line mast on the parapet with an arm over the near track. */
-function mast(): BufferGeometry {
-  const parts = [-1, 1].flatMap((s) => [
-    new BoxGeometry(0.2, 6.6, 0.2).translate(0, 2.9, s * 4.55),
-    new BoxGeometry(0.08, 0.08, 2.9).translate(0, 5.9, s * 3.1),
-  ]);
-  return mergeGeometries(parts)!;
-}
-
 export class Track {
   readonly group = new Group();
   /** Tunnel insides, shown only when the camera is down there. */
@@ -85,6 +83,7 @@ export class Track {
   private readonly deck: MeshStandardMaterial;
 
   constructor(net: Network) {
+    this.fastenings = new Fastenings(net, TRACK_CENTRES, GAUGE, (rail) => rail <= TUNNEL_MAX);
     const concrete = makeConcreteTexture();
     const bed = makeTrackBedTexture();
     this.deck = new MeshStandardMaterial({ color: "#dcdad4", map: concrete, normalMap: sobelNormal(concrete, 1.2), roughness: 0.88 });
@@ -92,7 +91,7 @@ export class Track {
       deck: this.deck,
       bed: new MeshStandardMaterial({ map: bed, normalMap: sobelNormal(bed, 1.5), roughness: 0.95 }),
       rail: new MeshStandardMaterial({ color: "#a2a9b0", metalness: 0.9, roughness: 0.28 }),
-      steel: new MeshStandardMaterial({ color: "#7c858e", metalness: 0.5, roughness: 0.5 }),
+      steel: new MeshStandardMaterial({ metalness: 0.2, roughness: 0.5, vertexColors: true }),
       tunnel: new MeshStandardMaterial({ color: "#a9a8a2", map: concrete, roughness: 0.95, emissive: "#8a8780", emissiveMap: concrete, emissiveIntensity: 0.4 }),
       light: new MeshBasicMaterial({ color: "#fff1d0" }),
     };
@@ -100,7 +99,19 @@ export class Track {
     const edge = new MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false });
 
     const piers = new Map<number, Matrix4[]>();
-    const masts: Matrix4[] = [];
+    const post = mast(TRACK_CENTRES / 2);
+    const drop = hanger(TRACK_CENTRES / 2, 7.4);
+    const ceilings: Matrix4[] = [];
+    const wire = wireMaterial();
+    const half = TRACK_CENTRES / 2;
+    /** Small things in short groups, so only those near the view are drawn. */
+    const nearby = (g: BufferGeometry, at: Matrix4[]) => {
+      for (let i = 0; i < at.length; i += 20) {
+        const mesh = instances(g, mats.steel, at.slice(i, i + 20), false);
+        this.small.push({ mesh, x: mesh.boundingSphere!.center.x, z: mesh.boundingSphere!.center.z });
+        this.group.add(mesh);
+      }
+    };
     const bands: BufferGeometry[] = [];
     const edges: BufferGeometry[] = [];
     for (const line of net.lines) {
@@ -142,17 +153,35 @@ export class Track {
           }
           const beds: BufferGeometry[] = [];
           const rails: BufferGeometry[] = [];
+          const plinths: BufferGeometry[] = [];
           for (const c of [-TRACK_CENTRES / 2, TRACK_CENTRES / 2]) {
             beds.push(sweepProfile(alignment, a, b, 6, [{ l: c + 1.5, y: VIADUCT.deckTop + 0.04 }, { l: c - 1.5, y: VIADUCT.deckTop + 0.04 }], { ...height, uPerMetre: 1 / 0.65, vPerMetre: 1 / 3 }));
             for (const r of [-1, 1]) {
               const l = c + r * (GAUGE / 2 + 0.035);
-              rails.push(sweepProfile(alignment, a, b, 6, rectProfile(l - 0.036, l + 0.036, -0.2, 0), { ...height, closed: true }));
+              rails.push(sweepProfile(alignment, a, b, 6, RAIL, { ...height, lateral: l, closed: true }));
+              // Concrete plinth the fastenings sit on.
+              plinths.push(sweepProfile(alignment, a, b, 6, rectProfile(l - 0.3, l + 0.3, VIADUCT.deckTop, -0.31), { ...height, ...uv, closed: true }));
             }
           }
           add(mergeGeometries(beds)!, mats.bed, true);
           add(mergeGeometries(rails)!, mats.rail, true);
+          // Covered cable troughs along both sides, and in tunnels the stiff bar that takes the wire's place.
+          for (const s of [-1, 1]) {
+            plinths.push(sweepProfile(alignment, a, b, 6, rectProfile(s * 4.12 - 0.17, s * 4.12 + 0.17, VIADUCT.deckTop, -0.2), { ...height, ...uv, closed: true }));
+            if (under) plinths.push(sweepProfile(alignment, a, b, 6, rectProfile((s * TRACK_CENTRES) / 2 - 0.04, (s * TRACK_CENTRES) / 2 + 0.04, CONTACT, CONTACT + 0.11), { ...height, ...uv, closed: true }));
+          }
+          add(mergeGeometries(plinths)!, under ? mats.tunnel : mats.deck, true);
         }
       }
+      const supports: Support[] = [];
+      const masts: Matrix4[] = [];
+      const drops: Matrix4[] = [];
+      for (const s of line.stations)
+        for (let k = -45; k <= 45; k += s.underground ? 9 : 15) {
+          const p = alignment.point(s.d + k);
+          (s.underground ? ceilings : drops).push(composeMatrix(new Matrix4(), p.x, s.rail, p.z, alignment.heading(s.d + k)));
+          if (!s.underground) supports.push({ d: s.d + k, roof: true });
+        }
       const route: number[] = [];
       for (let d = line.stations[0].d; d <= line.stations[line.stations.length - 1].d; d += 40) {
         const p = alignment.point(d);
@@ -165,18 +194,25 @@ export class Track {
       this.group.add(fat);
       for (let d = PIER_EVERY / 2; d < alignment.length; d += PIER_EVERY) {
         const y = profile.railAt(d);
-        if (y < VIADUCT_MIN) continue;
+        if (y <= TUNNEL_MAX) continue;
         const p = alignment.point(d);
         const yaw = alignment.heading(d);
         if (line.stations.some((s) => Math.abs(s.d - d) < PLATFORM_LENGTH / 2 + 4)) continue;
         masts.push(composeMatrix(new Matrix4(), p.x, y, p.z, yaw));
+        supports.push({ d, roof: false });
+        if (y < VIADUCT_MIN) continue;
         const h = Math.round((y + VIADUCT.girderBottom - PIER.capHeight) / 1.5) * 1.5;
         if (h > 1) piers.set(h, [...(piers.get(h) ?? []), composeMatrix(new Matrix4(), p.x, 0, p.z, yaw)]);
       }
+      nearby(post, masts);
+      nearby(drop, drops);
+      supports.sort((a, b) => a.d - b.d);
+      // In lengths, so those out of view are skipped.
+      for (let i = 0; i < supports.length - 1; i += 40) this.wired.push(wireMesh(wires(line, supports.slice(i, i + 41), half), wire));
     }
+    for (const l of this.wired) this.group.add(l);
+    this.below.add(instances(hanger(half, 8), mats.steel, ceilings, false));
     for (const [h, ms] of piers) this.group.add(instances(pier(h), mats.deck, ms, true));
-    this.masts = instances(mast(), mats.steel, masts, false);
-    this.group.add(this.masts);
     const flat = (g: BufferGeometry[], m: Material, order: number) => {
       const mesh = new Mesh(mergeGeometries(g)!, m);
       mesh.renderOrder = order;
@@ -186,14 +222,18 @@ export class Track {
     flat(edges, edge, FLAT.tunnel + 0.5);
   }
 
-  private readonly masts: InstancedMesh;
+  private readonly small: { mesh: InstancedMesh; x: number; z: number }[] = [];
+  private readonly wired: LineSegments[] = [];
+  readonly fastenings: Fastenings;
 
-  update(env: Env, camera: { x: number; z: number }): void {
+  update(env: Env, camera: Vector3): void {
+    this.fastenings.update(env, camera);
     this.below.visible = env.underground;
     this.group.visible = !env.underground;
     const near = FINE + CHUNK / 2;
     for (const f of this.fine) f.mesh.visible = env.altitude < FINE && Math.hypot(f.x - camera.x, f.z - camera.z) < near;
-    this.masts.visible = env.altitude < 700;
+    for (const s of this.small) s.mesh.visible = env.altitude < 700 && Math.hypot(s.x - camera.x, s.z - camera.z) < 1300;
+    for (const l of this.wired) l.visible = env.altitude < 500;
     // The line's colour takes over from the viaduct as the view climbs.
     for (const r of this.routes) {
       r.material.opacity = Math.min(1, Math.max(0, (env.range - 1200) / 2500));

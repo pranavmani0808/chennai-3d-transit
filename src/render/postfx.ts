@@ -123,8 +123,8 @@ export class PostFx {
   resize(w: number, h: number): void {
     this.target.setSize(w, h);
     this.clean.setSize(w, h);
-    // Quarter-resolution bloom: the blur hides the difference.
-    this.bloom.setSize(w / 4, h / 4);
+    // Half-resolution bloom: the blur hides the difference. Any smaller and the glow spreads into a haze.
+    this.bloom.setSize(w / 2, h / 2);
     this.output.setSize(w, h);
   }
 

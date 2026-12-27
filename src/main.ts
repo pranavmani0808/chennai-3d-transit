@@ -10,6 +10,7 @@ import { Ground } from "./render/ground.ts";
 import { Hall } from "./render/hall.ts";
 import { Lamps } from "./render/lamps.ts";
 import { PostFx } from "./render/postfx.ts";
+import { Signals } from "./render/signals.ts";
 import { Sky } from "./render/sky.ts";
 import { loadEntrances, Stations } from "./render/stations.ts";
 import { Track } from "./render/track.ts";
@@ -57,11 +58,12 @@ async function start() {
   wet.apply(city.street, false);
   const track = new Track(net);
   const stations = new Stations(net, baked, entrances);
+  const signals = new Signals(net);
   const trains = new Trains(tables, baked);
   const vehicles = new Vehicles(new TrafficSim(roads), QUALITY.high.vehicles);
   const lamps = new Lamps(net);
   const rain = new Rain(env, QUALITY.high.rain);
-  scene.add(ground.group, city.group, track.group, track.below, stations.group, stations.below, trains.group, vehicles.group, lamps.group, rain.group);
+  scene.add(ground.group, city.group, track.group, track.below, stations.group, stations.below, signals.group, signals.below, track.fastenings.group, trains.group, vehicles.group, lamps.group, rain.group);
   for (const g of [track.group, stations.group, trains.group]) g.traverse((o) => o instanceof Mesh && o.renderOrder >= 0 && o.layers.enable(MIRROR_LAYER));
   progress(0.4);
   await Promise.all([ground.load(BASE), city.load(QUALITY[quality])]);
@@ -72,7 +74,7 @@ async function start() {
   view.onCut = () => post.cut();
   const hall = new Hall(document.querySelector<HTMLElement>("#inside")!, renderer);
   // The live trains, tunnels and rails, lent to the hall while it is open.
-  const lent = [trains.group, track.below];
+  const lent = [trains.group, track.below, track.fastenings.group, signals.below];
   const clock = new SimClock();
   const labels = new Labels(net);
   let light: Light = "clock";
@@ -218,7 +220,8 @@ async function start() {
   let shown = 0;
 
   const frame = (now: number) => {
-    const real = (now - last) / 1000;
+    // The first frame can be stamped before loading ended.
+    const real = Math.max(0, now - last) / 1000;
     last = now;
     const dt = Math.min(real, 0.1);
     const was = clock.time;
@@ -250,7 +253,8 @@ async function start() {
     sky.relight(renderer);
     ground.update(env);
     city.update(dt, view.camera.position);
-    track.update(env, view.camera.position);
+    track.update(env, indoors ? hall.camera.position : view.camera.position);
+    signals.update(env, tables);
     stations.update(env);
     vehicles.update(dt, clock.rate, env);
     lamps.update(env);

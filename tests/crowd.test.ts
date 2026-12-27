@@ -4,6 +4,7 @@ import test from "node:test";
 import { Crowd } from "../src/sim/crowd.ts";
 import { HALL } from "../src/sim/hallPlan.ts";
 import { buildNetwork } from "../src/sim/network.ts";
+import { Departure } from "../src/sim/signals.ts";
 import type { TrainState } from "../src/sim/timetable.ts";
 
 const net = buildNetwork(JSON.parse(readFileSync(new URL("../public/data/metro.json", import.meta.url), "utf8")));
@@ -31,3 +32,11 @@ for (const [name, dt] of [["real time", 1 / 60], ["60x", 1]] as const)
     }
     assert.ok(on > 20 && off > 20 && most < 170, `${on} on, ${off} off, ${most} at once`);
   });
+
+test("a platform signal is red while people board, green when the doors have shut, and red again behind the train", () => {
+  const s = station;
+  const signal = new Departure(s, 1);
+  const at = (d: number, door: number, phase: "moving" | "stopped") => signal.update([{ id: "a", running: true, dir: 1, d: s.d + d, door, phase } as TrainState]);
+  assert.deepEqual([at(-30, 0, "moving"), at(0, 0, "stopped"), at(0, 1, "stopped"), at(0, 0, "stopped"), at(2, 0, "moving"), at(20, 0, "moving")], [false, false, false, true, true, false]);
+  assert.equal(signal.update([]), false);
+});
