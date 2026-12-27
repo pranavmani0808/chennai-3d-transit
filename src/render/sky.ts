@@ -1,5 +1,6 @@
-import { BackSide, Color, DirectionalLight, Fog, HemisphereLight, MathUtils, Mesh, Scene, ShaderMaterial, SphereGeometry, Vector3, type PerspectiveCamera } from "three";
+import { BackSide, Color, DirectionalLight, Fog, HemisphereLight, MathUtils, Mesh, Scene, ShaderMaterial, SphereGeometry, Vector3, PMREMGenerator, type PerspectiveCamera, type WebGLRenderer, type WebGLRenderTarget } from "three";
 import type { Env } from "./env.ts";
+import { MIRROR_LAYER } from "./wet.ts";
 
 const VERT = /* glsl */ `
 varying vec3 vDir;
@@ -22,6 +23,39 @@ float fbm(vec2 p) {
   for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
   return v;
 }
+#if CLOUD_STEPS > 0
+float h31(vec3 p) { p = fract(p * vec3(0.1031, 0.103, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h31(i), h31(i + vec3(1, 0, 0)), u.x), mix(h31(i + vec3(0, 1, 0)), h31(i + vec3(1, 1, 0)), u.x), u.y),
+             mix(mix(h31(i + vec3(0, 0, 1)), h31(i + vec3(1, 0, 1)), u.x), mix(h31(i + vec3(0, 1, 1)), h31(i + vec3(1, 1, 1)), u.x), u.y), u.z);
+}
+float density(vec3 p) {
+  vec3 q = p * 0.0011 + vec3(uTime * 0.006, 0.0, uTime * 0.003);
+  float n = noise3(q) * 0.55 + noise3(q * 2.3) * 0.28 + noise3(q * 5.1) * 0.17;
+  float slab = smoothstep(0.0, 0.25, (p.y - 1100.0) / 700.0) * smoothstep(1.0, 0.5, (p.y - 1100.0) / 700.0);
+  return clamp((n - mix(0.53, 0.36, uCloud)) * 4.0, 0.0, 1.0) * slab;
+}
+// March through a slab of cloud, lit by how much cloud lies towards the sun.
+vec4 clouds(vec3 d) {
+  float t0 = 1100.0 / d.y, stride = 700.0 / d.y / float(CLOUD_STEPS);
+  float t = t0 + stride * 0.45 * h21(gl_FragCoord.xy), seen = 1.0;
+  vec3 light = vec3(0.0);
+  for (int i = 0; i < CLOUD_STEPS; i++, t += stride) {
+    vec3 p = d * t + vec3(cameraPosition.x, 0.0, cameraPosition.z);
+    float a = density(p);
+    if (a > 0.01) {
+      float shade = exp(-density(p + uSun * 160.0) * 1.8);
+      float through = exp(-a * min(stride, 260.0) * 0.011);
+      vec3 lit = mix(uHorizon * 0.62, vec3(1.0) * (0.35 + 0.75 * uSunColor), shade);
+      light += lit * mix(1.0, 0.09, uNight) * seen * (1.0 - through);
+      seen *= through;
+      if (seen < 0.03) break;
+    }
+  }
+  return vec4(light, 1.0 - seen);
+}
+#endif
 void main() {
   vec3 d = normalize(vDir);
   vec3 col = mix(uHorizon, uTop, pow(clamp(d.y, 0.0, 1.0), 0.5));
@@ -29,10 +63,17 @@ void main() {
   float s = max(dot(d, uSun), 0.0);
   col += uSunColor * (pow(s, 900.0) * 7.0 + pow(s, 14.0) * 0.25) * (1.0 - uCloud * 0.9);
   if (d.y > 0.0) {
+    #if CLOUD_STEPS > 0
+    if (d.y > 0.04) {
+      vec4 c = clouds(d);
+      col = mix(col, c.rgb / max(c.a, 1e-3), c.a * smoothstep(0.04, 0.16, d.y));
+    }
+    #else
     float n = fbm(d.xz / (d.y + 0.12) * 1.6 + uTime * vec2(0.004, 0.002));
     float cover = mix(0.6, 0.28, uCloud);
     float c = smoothstep(cover, cover + 0.28, n) * smoothstep(0.0, 0.25, d.y);
     col = mix(col, mix(mix(vec3(1.0), uHorizon, 0.4 + uCloud * 0.4), vec3(0.07, 0.09, 0.13), uNight * 0.93), c * (0.5 + uCloud * 0.4));
+    #endif
     vec2 sp = vec2(atan(d.z, d.x), asin(d.y)) * 260.0;
     float star = step(0.9965, h21(floor(sp))) * smoothstep(0.5, 0.0, length(fract(sp) - 0.5));
     col += vec3(0.85, 0.9, 1.0) * star * uNight * (1.0 - uCloud) * smoothstep(0.05, 0.3, d.y);
@@ -45,11 +86,11 @@ void main() {
 const C = {
   dayTop: new Color("#3f7fc0"), dayHorizon: new Color("#d3e0e6"),
   duskTop: new Color("#36507f"), duskHorizon: new Color("#f0a878"),
-  nightTop: new Color("#04070e"), nightHorizon: new Color("#182236"),
+  nightTop: new Color("#04070e"), nightHorizon: new Color("#26324b"),
   rainTop: new Color("#6d7985"), rainHorizon: new Color("#a5adb3"),
   dayGround: new Color("#a39f92"), nightGround: new Color("#0b0e14"),
   noonSun: new Color("#fff3e0"), lowSun: new Color("#ffae70"), moon: new Color("#9db3ff"),
-  skyDay: new Color("#d6e7ff"), skyNight: new Color("#2b3d61"), earthDay: new Color("#968a77"), earthNight: new Color("#1a1713"),
+  skyDay: new Color("#d6e7ff"), skyNight: new Color("#3a5080"), earthDay: new Color("#968a77"), earthNight: new Color("#1a1713"),
 };
 
 /** Sky, sun or moon, fog and shadows, all from the hour of the day. */
@@ -63,11 +104,17 @@ export class Sky {
   private readonly up = new Vector3();
   private readonly at = new Vector3();
   private shadowRadius = 0;
+  private readonly scene: Scene;
+  private readonly dome: Mesh;
+  private readonly probe = new Scene();
+  private pmrem?: PMREMGenerator;
+  private ambient?: WebGLRenderTarget;
+  private litFor = NaN;
 
   constructor(scene: Scene, env: Env) {
     this.env = env;
     this.mat = new ShaderMaterial({
-      vertexShader: VERT, fragmentShader: FRAG, side: BackSide, depthWrite: false, fog: false,
+      vertexShader: VERT, fragmentShader: FRAG, side: BackSide, depthWrite: false, fog: false, defines: { CLOUD_STEPS: 0 },
       uniforms: {
         uTop: { value: new Color() }, uHorizon: { value: new Color() }, uGround: { value: new Color() },
         uSun: { value: env.sunDirection }, uSunColor: { value: new Color() },
@@ -75,12 +122,39 @@ export class Sky {
       },
     });
     const dome = new Mesh(new SphereGeometry(1, 32, 16), this.mat);
+    this.scene = scene;
+    this.dome = dome;
     dome.frustumCulled = false;
     dome.renderOrder = -30;
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.08;
     scene.fog = this.fog;
+    for (const o of [dome, this.hemi, this.sun]) o.layers.enable(MIRROR_LAYER);
     scene.add(dome, this.hemi, this.sun, this.sun.target);
+  }
+
+  /** Volumetric clouds, marched in this many steps; 0 uses a flat layer. */
+  setClouds(steps: number): void {
+    this.mat.defines.CLOUD_STEPS = steps;
+    this.mat.needsUpdate = true;
+  }
+
+  /**
+   * Global illumination, approximated: the sky itself lights the scene from every direction
+   * and shows in metal and glass. Redrawn only when the light has visibly changed.
+   */
+  relight(renderer: WebGLRenderer): void {
+    const { night, rain, sunDirection } = this.env;
+    const now = night * 3 + rain * 2 + sunDirection.x * 2;
+    if (Math.abs(now - this.litFor) < 0.12) return;
+    this.litFor = now;
+    this.pmrem ??= new PMREMGenerator(renderer);
+    this.probe.add(this.dome);
+    const next = this.pmrem.fromScene(this.probe, 0.03, 0.1, 10);
+    this.scene.add(this.dome);
+    this.ambient?.dispose();
+    this.ambient = next;
+    this.scene.environment = next.texture;
   }
 
   setShadows(size: number): void {
@@ -124,8 +198,9 @@ export class Sky {
     this.fog.far = MathUtils.lerp(5200, 1700, r) + lift * 3;
 
     this.sun.color.copy(C.noonSun).lerp(C.lowSun, low).lerp(C.moon, n);
-    this.sun.intensity = MathUtils.lerp(MathUtils.lerp(3.1, 0.8, r), 0.45, n);
-    this.hemi.intensity = MathUtils.lerp(MathUtils.lerp(1.15, 1.5, r), 0.7, n);
+    this.sun.intensity = env.underground ? 0 : MathUtils.lerp(MathUtils.lerp(3.3, 0.9, r), 0.9, n);
+    this.hemi.intensity = env.underground ? 0.25 : MathUtils.lerp(MathUtils.lerp(0.55, 0.95, r), 1.1, n);
+    this.scene.environmentIntensity = env.underground ? 0.08 : 0.5;
     this.hemi.color.copy(C.skyDay).lerp(C.skyNight, n);
     this.hemi.groundColor.copy(C.earthDay).lerp(C.earthNight, n);
     this.follow(camera);

@@ -1,0 +1,147 @@
+import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { MapControls } from "three/addons/controls/MapControls.js";
+import type { Env } from "./env.ts";
+import type { TrainView } from "./trains.ts";
+
+type Mode = "free" | "follow" | "cab";
+const FACING = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
+
+/** The camera: free over the map, orbiting a followed train, or in its cab. */
+export class View {
+  readonly camera = new PerspectiveCamera(45, 1, 1, 60_000);
+  mode: Mode = "free";
+  train: TrainView | null = null;
+  /** Called when the view jumps instead of moving. */
+  onCut = () => {};
+  private readonly controls: MapControls;
+  private flight: { from: Vector3; to: Vector3; eyeFrom: Vector3; eyeTo: Vector3; t: number; time: number } | null = null;
+  private readonly was = new Vector3();
+  private readonly step = new Vector3();
+
+  constructor(dom: HTMLElement) {
+    const c = new MapControls(this.camera, dom);
+    c.enableDamping = true;
+    c.dampingFactor = 0.09;
+    c.maxPolarAngle = 1.5;
+    c.minDistance = 12;
+    c.maxDistance = 48_000;
+    c.zoomToCursor = true;
+    c.addEventListener("start", () => (this.flight = null));
+    this.controls = c;
+  }
+
+  get target(): Vector3 {
+    return this.controls.target;
+  }
+
+  flyTo(x: number, y: number, z: number, distance = 260, tilt = 1.12, turn?: number): void {
+    this.release();
+    this.fly(new Vector3(x, y, z), distance, tilt, turn);
+  }
+
+  /** The whole network, clear of the panels on wide screens. */
+  wholeCity(): void {
+    const tall = this.camera.aspect < 0.9;
+    this.flyTo(tall ? -5200 : -5600, 0, tall ? 4200 : 3000, tall ? 41_000 : 25_000, tall ? 0.6 : 0.86, tall ? -0.12 : -0.35);
+  }
+
+  /** Go straight to the end of the current flight. */
+  arrive(): void {
+    if (this.flight) this.flight.t = 1;
+    this.onCut();
+  }
+
+  private fly(to: Vector3, distance: number, tilt: number, turn = this.controls.getAzimuthalAngle()) {
+    const eye = new Vector3().setFromSphericalCoords(distance, tilt, turn).add(to);
+    const far = this.controls.target.distanceTo(to) + Math.abs(this.camera.position.distanceTo(this.controls.target) - distance);
+    this.flight = { from: this.controls.target.clone(), to, eyeFrom: this.camera.position.clone(), eyeTo: eye, t: 0, time: MathUtils.clamp(0.7 + Math.log10(1 + far / 60) * 0.75, 0.8, 3) };
+  }
+
+  follow(train: TrainView): void {
+    const was = this.mode;
+    this.mode = "follow";
+    this.train = train;
+    this.was.copy(train.centre);
+    this.controls.enabled = true;
+    this.controls.enablePan = false;
+    if (was === "cab") this.onCut();
+    const heading = train.state.line.alignment.heading(train.state.d) + (train.state.dir < 0 ? Math.PI : 0);
+    // Three-quarter view from behind, on the left of the train.
+    this.fly(train.centre.clone().setY(train.rail < 0 ? 0 : train.rail + 2), 110, 1.2, heading - Math.PI / 2 - 0.65);
+  }
+
+  cab(train: TrainView): void {
+    this.mode = "cab";
+    this.train = train;
+    this.flight = null;
+    this.controls.enabled = false;
+    this.onCut();
+  }
+
+  release(): void {
+    if (this.mode === "cab" && this.train) {
+      const t = this.train;
+      this.controls.target.copy(t.centre).setY(Math.max(0, t.rail));
+      this.camera.position.copy(this.controls.target).add(this.step.set(60, 70, 60));
+      this.camera.up.set(0, 1, 0);
+      this.onCut();
+    }
+    this.mode = "free";
+    this.train = null;
+    this.controls.enabled = true;
+    this.controls.enablePan = true;
+  }
+
+  resize(aspect: number): void {
+    this.camera.aspect = aspect;
+    // Phones held upright see a wider slice.
+    this.camera.fov = aspect < 0.8 ? 58 : 45;
+    this.camera.updateProjectionMatrix();
+  }
+
+  update(dt: number, env: Env): void {
+    const { camera, controls } = this;
+    if (this.train && !this.train.state.running) this.release();
+    if (this.mode === "cab" && this.train) {
+      camera.position.copy(this.train.cab);
+      camera.quaternion.copy(this.train.cabTurn).multiply(FACING);
+      env.focus.set(this.train.cab.x, 0, this.train.cab.z);
+      env.range = 60;
+    } else {
+      if (this.mode === "follow" && this.train) {
+        this.step.copy(this.train.centre).sub(this.was);
+        this.was.copy(this.train.centre);
+        // Underground, follow from the street above, where the train shows as an outline.
+        if (this.train.rail < 0) this.step.y = 0;
+        const wantY = Math.max(0, this.train.rail + 2);
+        this.step.y = 0;
+        if (this.flight) for (const v of [this.flight.from, this.flight.to, this.flight.eyeFrom, this.flight.eyeTo]) v.add(this.step);
+        else this.step.y = (wantY - controls.target.y) * Math.min(1, dt * 2);
+        controls.target.add(this.step);
+        camera.position.add(this.step);
+      }
+      if (this.flight) {
+        const f = this.flight;
+        f.t = Math.min(1, f.t + dt / f.time);
+        const e = f.t < 0.5 ? 4 * f.t ** 3 : 1 - (-2 * f.t + 2) ** 3 / 2;
+        controls.target.lerpVectors(f.from, f.to, e);
+        // Interpolate height geometrically: long zooms feel even all the way.
+        camera.position.lerpVectors(f.eyeFrom, f.eyeTo, e);
+        camera.position.y = Math.exp(MathUtils.lerp(Math.log(Math.max(1, f.eyeFrom.y)), Math.log(Math.max(1, f.eyeTo.y)), e));
+        if (f.t >= 1) this.flight = null;
+      }
+      controls.update(dt);
+      if (camera.position.y < 1.6) camera.position.y = 1.6;
+      env.focus.set(controls.target.x, 0, controls.target.z);
+      env.range = camera.position.distanceTo(controls.target);
+    }
+    camera.updateMatrixWorld();
+    env.altitude = Math.max(0, camera.position.y);
+    env.underground = camera.position.y < -1.5;
+    const near = this.mode === "cab" ? 0.3 : MathUtils.clamp(Math.min(env.altitude * 0.12, env.range * 0.05), 0.5, 120);
+    if (Math.abs(near / camera.near - 1) > 0.15) {
+      camera.near = near;
+      camera.updateProjectionMatrix();
+    }
+  }
+}

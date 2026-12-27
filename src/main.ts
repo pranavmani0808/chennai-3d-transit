@@ -1,0 +1,236 @@
+import { ACESFilmicToneMapping, Mesh, PCFShadowMap, Scene, Vector3, WebGLRenderer } from "three";
+import { chennaiNow, SimClock } from "./sim/clock.ts";
+import { buildNetwork, type MetroJson } from "./sim/network.ts";
+import { LineTimetable, type TrainState } from "./sim/timetable.ts";
+import { TrafficSim, type RoadJson } from "./sim/traffic.ts";
+import { City } from "./render/city.ts";
+import { createEnv, QUALITY, type Quality } from "./render/env.ts";
+import { Ground } from "./render/ground.ts";
+import { Lamps } from "./render/lamps.ts";
+import { PostFx } from "./render/postfx.ts";
+import { Sky } from "./render/sky.ts";
+import { Stations } from "./render/stations.ts";
+import { Track } from "./render/track.ts";
+import { Trains, type TrainView } from "./render/trains.ts";
+import { Vehicles } from "./render/vehicles.ts";
+import { View } from "./render/view.ts";
+import { Rain } from "./render/weather.ts";
+import { MIRROR_LAYER, Wet } from "./render/wet.ts";
+import { Labels } from "./ui/labels.ts";
+import { Ui, type Light, type Picked } from "./ui/ui.ts";
+
+const BASE = `${import.meta.env.BASE_URL}data/`;
+const query = new URLSearchParams(location.search);
+const phone = matchMedia("(pointer: coarse)").matches || Math.min(innerWidth, innerHeight) < 600;
+
+async function start() {
+  const bar = document.querySelector<HTMLElement>("#loading i")!;
+  const progress = (p: number) => bar.style.setProperty("--p", String(p));
+  let quality = (query.get("q") as Quality | null) ?? (phone ? "low" : "high");
+  if (!(quality in QUALITY)) quality = "high";
+
+  const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
+  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.88;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.info.autoReset = false;
+
+  const get = <T>(name: string) => fetch(`${BASE}${name}`).then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(`${name}: HTTP ${r.status}`))));
+  const [metro, roads] = await Promise.all([get<MetroJson>("metro.json"), get<RoadJson[]>("traffic.json")]);
+  progress(0.25);
+  const net = buildNetwork(metro);
+  const tables = net.lines.map((l) => new LineTimetable(l));
+
+  const scene = new Scene();
+  const env = createEnv();
+  const wet = new Wet(env);
+  const sky = new Sky(scene, env);
+  const ground = new Ground(wet);
+  const city = new City(BASE, env);
+  wet.apply(city.street, false);
+  const track = new Track(net);
+  const stations = new Stations(net);
+  const trains = new Trains(tables);
+  const vehicles = new Vehicles(new TrafficSim(roads), QUALITY.high.vehicles);
+  const lamps = new Lamps(net);
+  const rain = new Rain(env, QUALITY.high.rain);
+  scene.add(ground.group, city.group, track.group, track.below, stations.group, stations.below, trains.group, vehicles.group, lamps.group, rain.group);
+  for (const g of [track.group, stations.group, trains.group]) g.traverse((o) => o instanceof Mesh && o.renderOrder >= 0 && o.layers.enable(MIRROR_LAYER));
+  progress(0.4);
+  await Promise.all([ground.load(BASE), city.load(QUALITY[quality])]);
+  progress(0.8);
+
+  const view = new View(canvas);
+  const post = new PostFx(renderer, scene, view.camera);
+  view.onCut = () => post.cut();
+  const clock = new SimClock();
+  const labels = new Labels(net);
+  let light: Light = "clock";
+  let raining = false;
+  let picked: Picked = null;
+  let ratio = 1;
+  let resized = true;
+
+  const viewOf = (t: TrainState): TrainView => trains.views.find((v) => v.state === t)!;
+  const setQuality = (q: Quality) => {
+    quality = q;
+    const level = QUALITY[q];
+    ratio = Math.min(devicePixelRatio, level.pixelRatio);
+    resized = true;
+    sky.setShadows(level.shadowMap);
+    sky.setClouds(level.clouds);
+    post.setLens(level.lens);
+    vehicles.setLimit(level.vehicles);
+    rain.setCount(level.rain);
+    city.setQuality(level);
+  };
+  const select = (p: Picked) => {
+    picked = p;
+    if (!p) view.release();
+    ui.show(p);
+  };
+  const flyToStation = (id: string) => {
+    const s = net.byId.get(id)![0];
+    view.flyTo(s.x, Math.max(0, s.rail), s.z, s.underground ? 210 : 170, 1.15, s.line.alignment.heading(s.d) - Math.PI / 2 - 0.75);
+  };
+  const ui = new Ui(net, tables, clock, {
+    select,
+    flyToStation,
+    follow: (t) => view.follow(viewOf(t)),
+    cab: (t) => view.cab(viewOf(t)),
+    release: () => view.release(),
+    flyTo: (x, z) => view.flyTo(x, 0, z, 420),
+    wholeCity: () => view.wholeCity(),
+    light: (l) => (light = l),
+    rain: (on) => (raining = on),
+    traffic: (on) => (vehicles.enabled = on),
+    labels: (on) => (labels.enabled = on),
+    quality: setQuality,
+    eye: () => ({ x: view.camera.position.x, z: view.camera.position.z, fx: env.focus.x, fz: env.focus.z }),
+    watching: () => (view.mode === "free" ? null : (view.train?.state ?? null)),
+  }, quality);
+  setQuality(quality);
+
+  // A tap, not a drag, picks the nearest train, then the nearest station.
+  let down = { x: 0, y: 0, t: 0 };
+  canvas.addEventListener("pointerdown", (e) => (down = { x: e.clientX, y: e.clientY, t: e.timeStamp }));
+  canvas.addEventListener("pointerup", (e) => {
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7 || e.timeStamp - down.t > 500) return;
+    const p = new Vector3();
+    const away = (at: Vector3) => {
+      p.copy(at).project(view.camera);
+      return p.z > 1 ? Infinity : Math.hypot(((p.x + 1) / 2) * innerWidth - e.clientX, ((1 - p.y) / 2) * innerHeight - e.clientY);
+    };
+    // Close up a train is long: test each coach.
+    const reach = e.pointerType === "touch" ? 34 : 22;
+    let best = reach;
+    let hit: Picked = null;
+    for (const v of trains.views) {
+      if (!v.state.running) continue;
+      const near = v.centre.distanceTo(view.camera.position);
+      const size = Math.min(160, (12 / near) * innerHeight);
+      for (const c of [v.centre, ...v.cars.map((m) => new Vector3().setFromMatrixPosition(m))]) {
+        const d = away(c) - size;
+        if (d < best) [best, hit] = [d, { train: v.state }];
+      }
+    }
+    if (!hit)
+      for (const l of net.lines)
+        for (const s of l.stations) {
+          const d = away(new Vector3(s.x, Math.max(4, s.rail), s.z));
+          if (d < best) [best, hit] = [d, { station: s.id }];
+        }
+    if (hit) select(hit);
+  });
+  addEventListener("resize", () => (resized = true));
+
+  // Links such as ?t=12:00&at=alandur&light=22 open a set view; the screenshot checks use them too.
+  const t = query.get("t")?.match(/^(\d{1,2}):(\d{2})$/);
+  if (t) {
+    clock.setTime(Number(t[1]) * 3600 + Number(t[2]) * 60);
+    clock.setSpeed(1);
+  }
+  if (query.has("paused")) clock.setPaused(true);
+  if (query.has("light")) light = Number(query.get("light"));
+  if (query.has("rain")) raining = true;
+  const at = query.get("at");
+  view.resize(innerWidth / innerHeight);
+  if (at && net.byId.has(at)) flyToStation(at);
+  else view.wholeCity();
+  view.arrive();
+
+  const debug = query.has("debug") ? document.querySelector<HTMLElement>("#debug")! : null;
+  if (debug) debug.hidden = false;
+  let frames = 0;
+  let since = 0;
+  let slow = 0;
+  let last = performance.now();
+  let shown = 0;
+
+  const frame = (now: number) => {
+    const real = (now - last) / 1000;
+    last = now;
+    const dt = Math.min(real, 0.1);
+    clock.tick(real);
+    for (const x of tables) x.update(clock.time);
+    trains.update(dt, env, view.camera.position);
+    if (resized) {
+      resized = false;
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(innerWidth, innerHeight, false);
+      post.resize(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio));
+      view.resize(innerWidth / innerHeight);
+    }
+    view.update(dt, env);
+    const hour = light === "clock" ? clock.time / 3600 : light;
+    sky.update(dt, hour, raining, view.camera);
+    sky.relight(renderer);
+    ground.update(env);
+    city.update(dt, view.camera.position);
+    track.update(env, view.camera.position);
+    stations.update(env);
+    vehicles.update(dt, clock.rate, env);
+    lamps.update(env);
+    rain.update(env, view.camera.position);
+    renderer.info.reset();
+    const level = QUALITY[quality];
+    wet.update(dt, renderer, scene, view.camera, level.mirror);
+    if (view.mode === "free") post.sharp.set(0, 0, 0, 0);
+    else if (view.train) post.sharp.set(view.train.centre.x, view.train.centre.y, view.train.centre.z, 52);
+    if (level.bloom) post.render(real, env);
+    else renderer.render(scene, view.camera);
+    labels.update(env, view.camera, innerWidth, innerHeight, picked && "train" in picked ? viewOf(picked.train) : null);
+    ui.update(dt);
+
+    frames++;
+    since += real;
+    if (since >= 0.5) {
+      const fps = frames / since;
+      if (debug) debug.textContent = `${fps.toFixed(0)} fps  ${quality} @${ratio.toFixed(2)}\n${renderer.info.render.calls} draws  ${(renderer.info.render.triangles / 1e6).toFixed(2)}M tris\n${renderer.info.memory.geometries} geometries  ${renderer.info.memory.textures} textures\nview ${env.range.toFixed(0)} m`;
+      // Trade sharpness for speed when a device can't keep up.
+      slow = fps < (quality === "low" ? 28 : 50) && !document.hidden ? slow + 1 : 0;
+      if (slow >= 5 && ratio > 0.8 && !query.has("shot")) {
+        ratio = Math.max(0.8, ratio - 0.25);
+        resized = true;
+        slow = 0;
+      }
+      Object.assign(stats, { fps, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, ratio });
+      frames = since = 0;
+    }
+    if (++shown === 3) {
+      progress(1);
+      document.querySelector("#loading")!.classList.add("done");
+    }
+    stats.ready = shown > 3 && !city.loading;
+  };
+  const stats = { ready: false, fps: 0, calls: 0, triangles: 0, ratio };
+  if (debug || query.has("shot")) Object.assign(window, { __metro: { stats, clock, view, env, tables, trains, select, renderer, chennaiNow } });
+  renderer.setAnimationLoop(frame);
+}
+
+start().catch((e) => {
+  console.error(e);
+  document.querySelector("#loading")!.innerHTML = "<p>The map could not load. Check your connection and that your browser supports WebGL 2, then reload.</p>";
+});

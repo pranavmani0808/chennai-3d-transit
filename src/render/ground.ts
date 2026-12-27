@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshStandardMateri
 import { makeGroundTexture } from "../vendor/cm3d/three/textures.ts";
 import { FLAT, type Env } from "./env.ts";
 import { gunzip } from "./load.ts";
+import type { Wet } from "./wet.ts";
 
 const STREET = ["#54585e", "#54585e", "#595d62", "#63666a", "#6d6f71"].map((c) => new Color(c));
 
@@ -14,10 +15,12 @@ export class Ground {
   private readonly water = flat("#4f8296", { roughness: 0.25, metalness: 0.1 });
   private readonly base: MeshStandardMaterial;
 
-  constructor() {
+  constructor(wet: Wet) {
+    wet.apply(this.water, true);
+    wet.apply(this.streets, false);
     const map = makeGroundTexture();
     map.repeat.set(4000, 4000);
-    this.base = flat("#ffffff", { map });
+    this.base = flat("#c6cbc6", { map });
     // Subdivided: one huge quad loses precision up close.
     const plane = new PlaneGeometry(160_000, 160_000, 64, 64).rotateX(-Math.PI / 2);
     this.add(plane, this.base, FLAT.ground);
@@ -44,7 +47,10 @@ export class Ground {
     this.group.visible = !env.underground;
     this.streets.roughness = 0.95 - env.rain * 0.55;
     this.streets.color.setScalar(1 - env.rain * 0.3);
-    this.base.color.setScalar(1 - env.rain * 0.25);
+    this.base.color.set("#c6cbc6").multiplyScalar(1 - env.rain * 0.25);
+    // From above at night the streets glow with their lamps.
+    this.streets.emissive.set("#ff9a45");
+    this.streets.emissiveIntensity = env.night * Math.min(0.5, 0.03 + env.altitude / 9000);
   }
 }
 

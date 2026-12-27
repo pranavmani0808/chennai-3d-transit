@@ -88,10 +88,12 @@ export class Stations {
   private entrances(list: Station[], mats: Mats) {
     const L = PLATFORM_LENGTH;
     this.instanced(buildStationEntrances(dims(-14)), list, { ...mats, facade: mats.concrete }, this.group);
-    const plaza = instances(new PlaneGeometry(L + 8, 42).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: "#b9bcc0", roughness: 0.7, transparent: true, opacity: 0.8, depthTest: false, depthWrite: false }), list.map((s) => place(s)), false);
-    plaza.renderOrder = FLAT.plaza;
     const out = ROAD.halfWidth + ROAD.sidewalk;
     const spots = [-1, 1].flatMap((a) => [-1, 1].map((b) => [a * (L / 2 - 1), b * out] as const));
+    // A paved plaza round each pair of entrances, clear of the road between them.
+    const paving = mergeGeometries([-1, 1].flatMap((a) => [-1, 1].map((b) => new PlaneGeometry(20, 9).rotateX(-Math.PI / 2).translate(a * (L / 2 - 6), 0, b * (out + 3)))))!;
+    const plaza = instances(paving, new MeshStandardMaterial({ color: "#c3c1ba", roughness: 0.7, depthTest: false, depthWrite: false }), list.map((s) => place(s)), false);
+    plaza.renderOrder = FLAT.plaza;
     const posts = mergeGeometries(spots.map(([x, z]) => new BoxGeometry(0.5, 5.2, 0.5).translate(x, 2.6, z)))!;
     const heads = mergeGeometries(spots.map(([x, z]) => new BoxGeometry(1.7, 1.7, 0.7).translate(x, 5.8, z)))!;
     const totem = new MeshBasicMaterial();

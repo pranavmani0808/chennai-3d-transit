@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0c1118" />
+    <meta name="description" content="See where every Chennai Metro train is going, what a ticket costs and where to change lines, on a 3D map of the city." />
+    <title>Chennai Metro 3D</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230c1118'/><path d='M6 22V10l10 9 10-9v12' fill='none' stroke='%23f2b705' stroke-width='4'/></svg>" />
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body data-tab="none">
+    <canvas id="scene" tabindex="0" aria-label="3D map of Chennai Metro. Drag to move, pinch or scroll to zoom, tap a train or station for details."></canvas>
+    <div id="labels" aria-hidden="true"></div>
+
+    <header class="glass" id="top">
+      <h1>Chennai Metro 3D</h1>
+      <p id="clock"><time></time> <span id="mode"></span></p>
+      <div id="count"><strong id="total">0</strong> <span>trains running</span></div>
+      <ul id="per-line"></ul>
+    </header>
+
+    <div id="closed" class="glass" role="status" hidden>
+      <p><strong>The metro is closed now.</strong> Trains run from about 5 AM to 11 PM.</p>
+      <button type="button" id="preview">Show 9 AM</button>
+    </div>
+
+    <section id="card" class="glass" aria-live="polite" hidden></section>
+
+    <section id="ticket" class="glass panel" aria-labelledby="ticket-h">
+      <h2 id="ticket-h">Ticket price</h2>
+      <form id="trip">
+        <label>From <select id="from"></select></label>
+        <button type="button" id="swap" aria-label="Swap from and to">⇅</button>
+        <label>To <select id="to"></select></label>
+      </form>
+      <div id="fare" aria-live="polite"></div>
+    </section>
+
+    <section id="map" class="glass panel" aria-labelledby="map-h">
+      <h2 id="map-h">Live map</h2>
+      <canvas id="mini" role="img" aria-label="Network map with trains. Tap a station for its next trains, or anywhere to go there."></canvas>
+      <button type="button" id="whole">Whole city</button>
+    </section>
+
+    <section id="view" class="glass panel" aria-label="View and time">
+      <div class="set" role="group" aria-label="Time">
+        <button type="button" id="live" aria-pressed="true">Live now</button>
+        <button type="button" id="pause" aria-pressed="false">Pause</button>
+        <button type="button" data-speed="0.25">0.25x</button><button type="button" data-speed="1">1x</button><button type="button" data-speed="10">10x</button><button type="button" data-speed="60">60x</button>
+      </div>
+      <div class="set" role="group" aria-label="Light">
+        <button type="button" data-light="clock" aria-pressed="true">Real light</button><button type="button" data-light="7">Morning</button><button type="button" data-light="12">Noon</button><button type="button" data-light="18">Dusk</button><button type="button" data-light="22">Night</button>
+      </div>
+      <div class="set" role="group" aria-label="Show">
+        <button type="button" id="rain" aria-pressed="false">Rain</button><button type="button" id="traffic" aria-pressed="true">Traffic</button><button type="button" id="names" aria-pressed="true">Labels</button>
+        <label class="inline">Quality <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+      </div>
+    </section>
+
+    <nav id="tabs" class="glass" aria-label="Panels">
+      <button type="button" data-tab="ticket">Ticket price</button><button type="button" data-tab="map">Live map</button><button type="button" data-tab="view">View</button>
+    </nav>
+
+    <footer id="credits">
+      Timetable estimates, not live tracking ·
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>,
+      <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> (ODbL) ·
+      <a href="https://github.com/madesh-ops/chennai-metro-3d" target="_blank" rel="noopener">train and station models: Chennai Metro 3D</a> (MIT)
+    </footer>
+    <pre id="debug" hidden></pre>
+    <div id="loading"><p>Building Chennai…</p><div><i></i></div></div>
+    <noscript>This map needs JavaScript.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

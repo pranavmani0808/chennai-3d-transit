@@ -97,7 +97,7 @@ export function blockMaterial(env: Env, boxes: boolean): MeshStandardMaterial {
         float dice = fract(sin(dot(floor(cell) + floor(vSeed * 991.0), vec2(127.1, 311.7))) * 43758.5453);
         // Far off, windows are smaller than a pixel: fade to their average instead of sparkling.
         float blur = clamp(max(fwidth(cell.x), fwidth(cell.y)) * 1.6 - 0.3, 0.0, 1.0);
-        float lit = mix(pane * step(0.66, dice), 0.1 * (1.0 - isRoof), blur);
+        float lit = mix(pane * step(0.66, dice), 0.22 * (1.0 - isRoof) + 0.035 * isRoof, blur);
         vec3 lamp = mix(vec3(1.0, 0.72, 0.4), vec3(0.8, 0.9, 1.0), step(0.93, dice) * (1.0 - blur));
         totalEmissiveRadiance += lamp * lit * uNight * (0.7 + dice * 0.9);`,
       );

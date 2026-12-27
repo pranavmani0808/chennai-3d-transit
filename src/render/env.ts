@@ -14,12 +14,18 @@ export interface QualityLevel {
   trees: number;
   vehicles: number;
   rain: number;
+  /** Ray-march steps through the clouds; 0 for a flat layer. */
+  clouds: number;
+  /** Planar reflections in water and wet streets. */
+  mirror: boolean;
+  /** Screen-space reflections and motion blur. */
+  lens: boolean;
 }
 
 export const QUALITY: Record<Quality, QualityLevel> = {
-  high: { pixelRatio: 2, shadowMap: 2048, bloom: true, detail: 1100, city: "1000", trees: 1, vehicles: 1400, rain: 9000 },
-  medium: { pixelRatio: 1.25, shadowMap: 1024, bloom: true, detail: 750, city: "1000", trees: 0.6, vehicles: 800, rain: 5000 },
-  low: { pixelRatio: 1, shadowMap: 0, bloom: false, detail: 420, city: "500", trees: 0.3, vehicles: 300, rain: 2000 },
+  high: { pixelRatio: 1.75, shadowMap: 2048, bloom: true, detail: 1100, city: "1000", trees: 1, vehicles: 1400, rain: 9000, clouds: 18, mirror: true, lens: true },
+  medium: { pixelRatio: 1.25, shadowMap: 1024, bloom: true, detail: 750, city: "1000", trees: 0.6, vehicles: 800, rain: 5000, clouds: 0, mirror: true, lens: false },
+  low: { pixelRatio: 1, shadowMap: 0, bloom: false, detail: 420, city: "500", trees: 0.3, vehicles: 300, rain: 2000, clouds: 0, mirror: false, lens: false },
 };
 
 /** What every part of the scene reads each frame. */

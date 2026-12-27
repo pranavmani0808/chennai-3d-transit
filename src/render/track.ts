@@ -1,4 +1,7 @@
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, ExtrudeGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, type Material } from "three";
+import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { Line2 } from "three/addons/lines/Line2.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { PIER, VIADUCT } from "../vendor/cm3d/three/layout.ts";
 import { makeConcreteTexture, makeTrackBedTexture } from "../vendor/cm3d/three/textures.ts";
@@ -77,7 +80,8 @@ export class Track {
   /** Tunnel insides, shown only when the camera is down there. */
   readonly below = new Group();
   private readonly fine: { mesh: Mesh; x: number; z: number }[] = [];
-  private readonly strips: MeshBasicMaterial;
+  /** Each line drawn a few pixels wide, for views too far out to see a viaduct. */
+  private readonly routes: Line2[] = [];
   private readonly deck: MeshStandardMaterial;
 
   constructor(net: Network) {
@@ -92,13 +96,11 @@ export class Track {
       tunnel: new MeshStandardMaterial({ color: "#a9a8a2", map: concrete, roughness: 0.95, emissive: "#8a8780", emissiveMap: concrete, emissiveIntensity: 0.4 }),
       light: new MeshBasicMaterial({ color: "#fff1d0" }),
     };
-    this.strips = new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false });
     const band = new MeshBasicMaterial({ color: "#20242b", transparent: true, opacity: 0.86, depthTest: false, depthWrite: false });
     const edge = new MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false });
 
     const piers = new Map<number, Matrix4[]>();
     const masts: Matrix4[] = [];
-    const strips: BufferGeometry[] = [];
     const bands: BufferGeometry[] = [];
     const edges: BufferGeometry[] = [];
     for (const line of net.lines) {
@@ -151,7 +153,16 @@ export class Track {
           add(mergeGeometries(rails)!, mats.rail, true);
         }
       }
-      strips.push(tinted(ribbon(line, 0, alignment.length, -14, 14, (d) => Math.max(1, profile.railAt(d) + 5)), line.colour));
+      const route: number[] = [];
+      for (let d = line.stations[0].d; d <= line.stations[line.stations.length - 1].d; d += 40) {
+        const p = alignment.point(d);
+        route.push(p.x, Math.max(1, profile.railAt(d) + 5), p.z);
+      }
+      const fat = new Line2(new LineGeometry().setPositions(route), new LineMaterial({ color: line.colour, linewidth: 5, transparent: true, depthTest: false, depthWrite: false }));
+      fat.renderOrder = 15;
+      fat.frustumCulled = false;
+      this.routes.push(fat);
+      this.group.add(fat);
       for (let d = PIER_EVERY / 2; d < alignment.length; d += PIER_EVERY) {
         const y = profile.railAt(d);
         if (y < VIADUCT_MIN) continue;
@@ -170,15 +181,12 @@ export class Track {
       const mesh = new Mesh(mergeGeometries(g)!, m);
       mesh.renderOrder = order;
       this.group.add(mesh);
-      return mesh;
     };
     flat(bands, band, FLAT.tunnel);
     flat(edges, edge, FLAT.tunnel + 0.5);
-    this.strip = flat(strips, this.strips, 3);
   }
 
   private readonly masts: InstancedMesh;
-  private readonly strip: Mesh;
 
   update(env: Env, camera: { x: number; z: number }): void {
     this.below.visible = env.underground;
@@ -187,8 +195,10 @@ export class Track {
     for (const f of this.fine) f.mesh.visible = env.altitude < FINE && Math.hypot(f.x - camera.x, f.z - camera.z) < near;
     this.masts.visible = env.altitude < 700;
     // The line's colour takes over from the viaduct as the view climbs.
-    this.strips.opacity = Math.min(0.95, Math.max(0, (env.range - 1500) / 3500));
-    this.strip.visible = this.strips.opacity > 0;
+    for (const r of this.routes) {
+      r.material.opacity = Math.min(1, Math.max(0, (env.range - 1200) / 2500));
+      r.visible = r.material.opacity > 0;
+    }
     this.deck.roughness = 0.88 - env.rain * 0.4;
   }
 }
