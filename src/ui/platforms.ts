@@ -1,4 +1,5 @@
 import type { Station } from "../sim/network.ts";
+import { platformOf } from "../sim/platforms.ts";
 import type { LineTimetable } from "../sim/timetable.ts";
 
 /** A flat view of an underground station from above: two platforms, two tracks and the live trains. */
@@ -16,7 +17,9 @@ export function platformsHtml(s: Station, short: (name: string) => string, escap
   const label = (dir: 1 | -1) => {
     const end = dir > 0 ? open[open.length - 1] : open[0];
     if (end === s) return "Trains end here";
-    return dir > 0 ? `To ${short(end.name)} \u2192` : `\u2190 To ${short(end.name)}`;
+    const n = platformOf(s, dir);
+    const to = `${n ? `Platform ${n}, to` : "To"} ${short(end.name)}`;
+    return dir > 0 ? `${to} \u2192` : `\u2190 ${to}`;
   };
   const rail = (y: number) => `<path class="rail" d="M0 ${y + 5}H${W}M0 ${y + 17}H${W}"/>`;
   const platform = (y: number, dir: 1 | -1) =>

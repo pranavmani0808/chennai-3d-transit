@@ -34,6 +34,8 @@ async function check(name, run) {
     console.log(`FAIL  ${name}: ${e.message.slice(0, 500)}`);
   }
 }
+/** Opens the Filters panel if it is closed. */
+const filters = async (page) => { if (!(await page.isVisible("#view"))) await page.click("#filters"); };
 const text = (page, sel) => page.locator(sel).innerText();
 const shot = (page, name) => page.screenshot({ path: `shots/user-${name}.png` });
 const until = (page, fn, arg, options) => page.waitForFunction(fn, arg ?? null, options);
@@ -49,7 +51,7 @@ const at = (hhmm) => (page) =>
 /** Panels that overlap each other or leave the screen, and page errors. */
 const layout = async (page) => {
   const bad = await page.evaluate(() => {
-    const all = [...document.querySelectorAll(".glass, #credits")].map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    const all = [...document.querySelectorAll(".glass, #credits, #open button")].map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
     const out = [];
     for (const [id, r] of all) if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${id} leaves the screen`);
     all.forEach(([a, r], i) => all.slice(i + 1).forEach(([b, s]) => {
@@ -83,23 +85,27 @@ const trainSpot = (page, pick) =>
 const groups = {
   async trips() {
     const page = await open("t=12:00&q=low", DESK);
+    await page.click("#fare-open");
     await check("ticket: every pair of open stations, both ways", async () => {
       const r = await page.evaluate(() => {
-        const [f, t, box] = ["#from", "#to", "#fare"].map((s) => document.querySelector(s));
-        const ids = [...new Set([...f.options].filter((o) => !o.disabled).map((o) => o.value))];
+        const [f, t, box, form] = ["#from", "#to", "#fare", "#trip"].map((s) => document.querySelector(s));
+        const ids = [...new Set([...f.options].filter((o) => !o.disabled && o.value).map((o) => o.value))];
         const price = {};
         const bad = [];
         const legs = {};
         for (const a of ids) for (const b of ids) {
           f.value = a; t.value = b;
-          t.dispatchEvent(new Event("change"));
+          form.requestSubmit();
+          if (a === b) { const s = document.querySelector("#trip-say").textContent; if (!/two different/.test(s)) bad.push(`${a} twice: ${s}`); continue; }
           const s = box.innerText;
-          if (a === b) { if (!/two different/.test(s)) bad.push(`${a} twice: ${s}`); continue; }
           const p = Number(s.match(/₹(\d+)/)?.[1]);
           price[`${a}>${b}`] = p;
-          const n = box.querySelectorAll("li").length;
+          const n = box.querySelectorAll("li").length - 1;
+          // Each change says where, and either a platform or what to follow; the last step is the destination.
+          const changes = [...box.querySelectorAll(".change")].map((e) => e.innerText);
+          if (changes.length !== n - 1 || changes.some((c) => !/^Change at (Alandur|Central|Vadapalani)\s+Get off.*(Platform \d|Follow the signs|display).*Board the (Blue|Green|Yellow) Line train towards /s.test(c))) bad.push(`${a} to ${b}: ${changes}`);
           legs[n] = (legs[n] ?? 0) + 1;
-          if (![10, 20, 30, 40, 50].includes(p) || /NaN|undefined|null| 0 stop|about 0 min/.test(s)) bad.push(`${a} to ${b}: ${s.slice(0, 80)}`);
+          if (![10, 20, 30, 40, 50].includes(p) || /NaN|undefined|null|\b0 stop|\b0 min/.test(s)) bad.push(`${a} to ${b}: ${s.slice(0, 80)}`);
         }
         for (const k in price) { const [a, b] = k.split(">"); if (price[k] !== price[`${b}>${a}`]) bad.push(`${k} costs ${price[k]} one way, ${price[`${b}>${a}`]} back`); }
         return { bad, trips: Object.keys(price).length, legs };
@@ -112,14 +118,29 @@ const groups = {
       assert.ok(off.length > 0 && off.every((t) => /not open yet/.test(t)));
       return `${off.length} stations`;
     });
-    await check("ticket: swap, and a trip over all three lines", async () => {
+    await check("ticket: start not known, so it asks for both", async () => {
+      await page.reload();
+      await page.waitForFunction(() => window.__metro?.stats.ready);
+      assert.equal(await page.isVisible("#ticket"), false);
+      await page.click("#fare-open");
+      assert.ok((await page.isVisible("#from")) && (await page.isVisible("#to")));
+      await page.click('#trip [type="submit"]');
+      assert.match(await text(page, "#trip-say"), /Choose a station/);
       await page.selectOption("#from", "chennai-international-airport");
       await page.selectOption("#to", "poonamallee-bypass");
+      await page.click('#trip [type="submit"]');
       const go = await text(page, "#fare");
-      await page.click("#swap");
-      assert.notEqual(await text(page, "#fare"), go);
+      assert.match(go, /Not valid for travel/);
+      assert.equal(await page.locator("#fare .change").count(), 2);
       await shot(page, "three-lines");
       await layout(page);
+      await page.click('[data-trip="back"]');
+      assert.match(await text(page, "#fare"), /Get off on Platform 3\. Go to Platform 1 on the lower level\. Board the Blue Line train towards .*Airport\./);
+    });
+    await check("ticket: changing at Central", async () => {
+      const trip = async (from, to) => { await page.click('[data-trip="new"]'); await page.selectOption("#from", from); await page.selectOption("#to", to); await page.click('#trip [type="submit"]'); return text(page, "#fare .change"); };
+      assert.match(await trip("wimco-nagar-depot", "egmore"), /Change at Central\s+Get off on Platform 5\. Go to the Green Line and check the display for Platform 1, 2, 3 or 4/);
+      assert.match(await trip("egmore", "wimco-nagar-depot"), /Change at Central\s+Get off\. Go to Platform 6\./);
     });
     await check("map: every station opens its card", async () => {
       const list = await page.evaluate(() => {
@@ -149,6 +170,9 @@ const groups = {
       assert.match(await text(page, "#card"), /Central/);
       await page.click('#card [data-act="to"]');
       assert.equal(await page.inputValue("#to"), "central");
+      await page.selectOption("#from", "egmore");
+      await page.click('#trip [type="submit"]');
+      assert.match(await text(page, "#fare"), /Get off at Central/);
       await shot(page, "station-card");
       await layout(page);
     });
@@ -185,14 +209,14 @@ const groups = {
       assert.equal(seen.size, 33);
     });
     await check("follow: camera stays with the train at 10x", async () => {
-      await page.click('[data-speed="10"]');
+      await filters(page); await page.click('[data-speed="10"]');
       await page.waitForTimeout(5000);
       const off = await page.evaluate(() => { const { view } = window.__metro; return Math.hypot(view.target.x - view.train.centre.x, view.target.z - view.train.centre.z); });
       assert.ok(off < 15, `${off.toFixed(0)} m off`);
       await shot(page, "follow-10x");
     });
     await check("card counts down, train stops at a station with doors open", async () => {
-      await page.click('[data-speed="10"]');
+      await filters(page); await page.click('[data-speed="10"]');
       await until(page, () => /Stopped at/.test(document.querySelector("#card").innerText), null, { timeout: 30_000 });
       await until(page, () => window.__metro.view.train.state.door > 0.9);
       await until(page, () => /Moving/.test(document.querySelector("#card").innerText));
@@ -220,7 +244,7 @@ const groups = {
       assert.ok(any, "a train near its last stop");
       await page.mouse.click(any.x, any.y);
       const was = await text(page, "#card h2");
-      await page.click('[data-speed="60"]');
+      await filters(page); await page.click('[data-speed="60"]');
       const said = new Set();
       for (let i = 0; i < 70 && (await text(page, "#card h2")) === was; i++) {
         said.add((await text(page, "#card")).match(/Turning|Stopped|Moving/)?.[0]);
@@ -257,7 +281,7 @@ const groups = {
       await page.click('#card [data-act="close"]');
       await page.click("#preview");
       await until(page, () => Number(document.querySelector("#total").textContent) > 25);
-      await page.click("#live");
+      await filters(page); await page.click("#live");
       await until(page, () => !document.querySelector("#closed").hidden);
     });
     await page.close();
@@ -269,7 +293,7 @@ const groups = {
           const s = await trainSpot(page, "() => true");
           await page.mouse.click(s.x, s.y);
         }
-        await page.click('[data-speed="60"]');
+        await filters(page); await page.click('[data-speed="60"]');
         for (let i = 0; i < 130; i++) {
           const r = await page.evaluate(() => [document.querySelector("#clock time").textContent, Number(document.querySelector("#total").textContent), !document.querySelector("#closed").hidden, !document.querySelector("#card").hidden]);
           if (r[1] === 0 && !r[2]) r.push("no trains, no banner");
@@ -331,7 +355,7 @@ const groups = {
       await page.waitForTimeout(3300);
       const size = new Map();
       for (const [n, l] of [["morning", "7"], ["noon", "12"], ["dusk", "18"], ["night", "22"]]) {
-        await page.click(`[data-light="${l}"]`);
+        await filters(page); await page.click(`[data-light="${l}"]`);
         await page.waitForTimeout(1500);
         assert.equal(await page.getAttribute(`[data-light="${l}"]`, "aria-pressed"), "true");
         size.set((await shot(page, `light-${n}`)).toString("base64").slice(2000, 6000), n);
@@ -355,10 +379,11 @@ const groups = {
       for (const q of ["low", "medium", "high"]) { await page.selectOption("#quality", q); await page.waitForTimeout(900); await shot(page, `quality-${q}`); }
     });
     await check("keyboard only: reach and use the buttons", async () => {
-      await page.focus("#from");
+      await filters(page);
+      await page.focus("#fare-open");
       const seen = [];
       for (let i = 0; i < 26; i++) { await page.keyboard.press("Tab"); seen.push(await page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim().slice(0, 14))); }
-      for (const id of ["swap", "to", "whole", "live", "pause", "rain", "quality"]) assert.ok(seen.includes(id), `${id} not reached: ${seen}`);
+      for (const id of ["filters", "whole", "live", "pause", "rain", "quality"]) assert.ok(seen.includes(id), `${id} not reached: ${seen}`);
       await page.focus("#pause"); await page.keyboard.press("Enter");
       assert.equal(await page.getAttribute("#pause", "aria-pressed").then(() => page.waitForTimeout(400)).then(() => page.getAttribute("#pause", "aria-pressed")), "true");
     });
@@ -397,8 +422,8 @@ const groups = {
       assert.equal(await page.isVisible("#card"), false);
     });
     await check("phone: tabs open, switch and close", async () => {
-      for (const t of ["ticket", "map", "view"]) { await page.tap(`#tabs [data-tab="${t}"]`); await page.waitForTimeout(300); assert.ok(await page.isVisible(`#${t}`)); await layout(page); await shot(page, `phone-${t}`); }
-      await page.tap('#tabs [data-tab="view"]');
+      for (const t of ["ticket", "map", "view"]) { await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(300); assert.ok(await page.isVisible(`#${t}`)); await layout(page); await shot(page, `phone-${t}`); }
+      await page.tap("#filters");
       assert.equal(await page.isVisible("#view"), false);
     });
     await check("phone: a station on the map, then its ticket", async () => {
@@ -414,7 +439,7 @@ const groups = {
       await layout(page);
       await shot(page, "phone-station");
       const from = page.locator('#card [data-act="from"]');
-      if (await from.count()) { await from.tap(); assert.ok(await page.isVisible("#ticket")); }
+      if (await from.count()) { await from.tap(); assert.ok(await page.isVisible("#ticket")); await page.tap("#ticket-close"); }
     });
     await check("phone: one finger moves, two fingers zoom", async () => {
       await page.evaluate(() => { document.body.dataset.tab = "none"; window.__metro.select(null); });
@@ -446,7 +471,7 @@ const groups = {
         const look = (what) => layout(page).catch((e) => bad.push(`${what}: ${e.message.match(/'[^']+'/g)?.join(" ")}`));
         await shot(page, `${slug}-closed`);
         await look("closed");
-        for (const t of ["ticket", "map", "view"]) { await page.tap(`#tabs [data-tab="${t}"]`); await page.waitForTimeout(250); await shot(page, `${slug}-${t}`); await look(t); }
+        for (const t of ["ticket", "map", "view"]) { await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(250); await shot(page, `${slug}-${t}`); await look(t); }
         await page.evaluate(() => window.__metro.select({ station: "alandur" }));
         await look("station");
         await page.tap('#card [data-act="close"]');
@@ -474,10 +499,24 @@ groups.where = async () => {
       await until(page, () => !document.querySelector("#where").open);
       const c = await text(page, "#card");
       assert.match(c, /Vadapalani[\s\S]*Nearest to you, about \d+ m away[\s\S]*Next trains/);
-      assert.equal(await page.inputValue("#from"), "vadapalani");
       await page.waitForTimeout(3300);
       await layout(page);
       await shot(page, `where-${kind}-found`);
+      // The start is known now, so the ticket only asks where to.
+      await page.click('button[data-tab="ticket"]:visible');
+      assert.match(await text(page, "#known"), /From\s+Vadapalani/);
+      assert.equal(await page.isVisible("#from"), false);
+      await shot(page, `fare-${kind}-ask`);
+      await page.selectOption("#to", "guindy");
+      await page.click('#trip [type="submit"]');
+      assert.match(await text(page, "#fare"), /Go to Platform 1[\s\S]*Change at Alandur\s+Get off on Platform 3\. Go to Platform 2 on the lower level\./);
+      await layout(page);
+      await shot(page, `fare-${kind}-ticket`);
+      await page.click('[data-trip="new"]');
+      await page.click("#change-from");
+      assert.ok(await page.isVisible("#from"));
+      await page.click("#ticket-close");
+      assert.match(await text(page, "#card"), /Vadapalani/);
       assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length), 0);
       assert.deepEqual(page.errors, []);
       await page.close();

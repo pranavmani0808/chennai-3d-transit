@@ -24,16 +24,24 @@ const settle = (page) => page.waitForTimeout(3300);
 
 async function desktop() {
   const page = await open("t=12:00&at=alandur&q=medium", { viewport: { width: 1440, height: 900 } });
-  assert.match(await text(page, "#fare"), /₹30/);
-  await page.selectOption("#from", "chennai-international-airport");
-  await page.selectOption("#to", { label: "Poonamallee Bypass" });
+  const ask = async (from, to) => {
+    if (from) await page.selectOption("#from", from);
+    await page.selectOption("#to", to);
+    await page.click('#trip [type="submit"]');
+  };
+  assert.equal(await page.isVisible("#ticket"), false);
+  await page.click("#fare-open");
+  await page.click('#trip [type="submit"]');
+  assert.match(await text(page, "#trip-say"), /Choose a station/);
+  await ask("chennai-international-airport", { label: "Poonamallee Bypass" });
   const fare = await text(page, "#fare");
-  assert.match(fare, /Change at Alandur to the Green Line/);
-  assert.match(fare, /Change at Vadapalani to the Yellow Line/);
-  await page.click("#swap");
-  assert.match(await text(page, "#fare"), /Take the Yellow Line from Poonamallee Bypass/);
-  await page.selectOption("#from", "chennai-international-airport");
-  assert.match(await text(page, "#fare"), /two different stations/);
+  assert.match(fare, /Change at Alandur\s+Get off on Platform 2\. Go to Platform 4 on the upper level\. Board the Green Line train towards Central to reach Vadapalani/);
+  assert.match(fare, /Change at Vadapalani\s+Get off on Platform 2\. Follow the signs to the Yellow Line\. Board the Yellow Line train towards Poonamallee Bypass\./);
+  await page.click('[data-trip="back"]');
+  assert.match(await text(page, "#fare"), /Start at Poonamallee Bypass\s+Board the Yellow Line/);
+  await page.click('[data-trip="new"]');
+  await ask("alandur", "alandur");
+  assert.match(await text(page, "#trip-say"), /two different stations/);
 
   // A station in the 3D view, then its ticket button.
   await page.click("#top h1"); // let the names settle
@@ -41,7 +49,10 @@ async function desktop() {
   await page.mouse.click(name.x + 10, name.y + 10);
   assert.match(await text(page, "#card"), /Alandur[\s\S]*Next trains/);
   await page.click('#card [data-act="from"]');
-  assert.equal(await page.inputValue("#from"), "alandur");
+  assert.match(await text(page, "#known"), /From\s+Alandur/);
+  assert.equal(await page.isVisible("#from"), false);
+  await ask(null, "vadapalani");
+  assert.match(await text(page, "#fare"), /₹30/);
 
   // A train in the 3D view.
   await page.evaluate(() => {
@@ -68,6 +79,8 @@ async function desktop() {
 
   // Time, light and layers.
   const now = () => page.evaluate(() => window.__metro.clock.time);
+  assert.equal(await page.isVisible("#pause"), false);
+  await page.click("#filters");
   await page.click("#pause");
   await page.waitForTimeout(2500); // time slows to a stop
   const held = await now();
@@ -105,7 +118,7 @@ async function closed() {
 async function phone() {
   const page = await open("t=12:00", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
   for (const tab of ["ticket", "map", "view"]) {
-    await page.tap(`#tabs [data-tab="${tab}"]`);
+    await page.tap(`button[data-tab="${tab}"]:visible`);
     for (const p of ["ticket", "map", "view"]) assert.equal(await page.isVisible(`#${p}`), p === tab, `${p} on the ${tab} tab`);
     const b = await page.locator(`#${tab}`).boundingBox();
     assert.ok(b.x >= 0 && b.x + b.width <= 390 && b.y >= 0, `${tab} fits the screen`);

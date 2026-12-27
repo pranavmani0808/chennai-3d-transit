@@ -42,7 +42,7 @@ try {
         },
         [name.startsWith("cab"), name.endsWith("tunnel")],
       ).then(() => page.waitForTimeout(4000));
-    if (name === "phone-ticket") await page.click('#tabs [data-tab="ticket"]');
+    if (name === "phone-ticket") { await page.click('#tabs [data-tab="ticket"]'); await page.selectOption("#from", "vadapalani"); await page.selectOption("#to", "guindy"); await page.click('#trip [type="submit"]'); }
     await page.waitForFunction(() => window.__metro?.stats.ready, null, { timeout: 15_000 }).catch(() => {});
     const png = await page.screenshot({ path: `shots/${name}.png` });
     if (png.length < 60_000) errors.push(`nearly blank frame (${png.length} bytes)`);

@@ -1,7 +1,8 @@
 import type { Network, Station } from "../sim/network.ts";
 import type { SimClock } from "../sim/clock.ts";
 import { toXZ } from "../sim/geo.ts";
-import { planTrip } from "../sim/fares.ts";
+import { platformOf, terminus } from "../sim/platforms.ts";
+import { planTrip, type Trip } from "../sim/fares.ts";
 import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from "../sim/timetable.ts";
 import { moveTrains, platformsHtml } from "./platforms.ts";
 import type { Quality } from "../render/env.ts";
@@ -49,6 +50,8 @@ export class Ui {
   private readonly bounds = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
   private picked: Picked = null;
   private sinceText = 1;
+  /** Where the person said they are. */
+  private start: string | null = null;
   /** The station nearest the person, if they shared where they are. */
   private nearest: { id: string; km: number } | null = null;
 
@@ -81,17 +84,54 @@ export class Ui {
     const options = this.net.lines
       .map((l) => `<optgroup label="${l.name}">${l.stations.map((s) => `<option value="${s.id}"${s.stop ? "" : " disabled"}>${h(s.name)}${s.stop ? "" : " (not open yet)"}</option>`).join("")}</optgroup>`)
       .join("");
-    from.innerHTML = to.innerHTML = options;
-    from.value = "vadapalani";
-    to.value = "alandur";
-    const show = () => this.showFare(from.value, to.value);
-    from.onchange = to.onchange = show;
-    $("#swap").onclick = () => {
-      [from.value, to.value] = [to.value, from.value];
-      show();
+    from.innerHTML = to.innerHTML = `<option value="">Choose a station</option>${options}`;
+    $("#ticket-close").onclick = () => this.openTab("none");
+    $("#change-from").onclick = () => {
+      this.start = null;
+      this.askTrip();
+      from.focus();
     };
-    $("#trip").onsubmit = (e) => e.preventDefault();
-    show();
+    $("#trip").onsubmit = (e) => {
+      e.preventDefault();
+      const missing = !from.value ? from : !to.value ? to : null;
+      $("#trip-say").textContent = missing ? "Choose a station." : from.value === to.value ? "Choose two different stations." : "";
+      if (missing) return missing.focus();
+      if (from.value !== to.value) this.showFare(from.value, to.value);
+    };
+    $("#fare").addEventListener("click", (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>("[data-trip]")?.dataset.trip;
+      if (act === "back") {
+        [from.value, to.value] = [to.value, from.value];
+        this.showFare(from.value, to.value);
+      } else if (act === "new") {
+        to.value = "";
+        this.askTrip();
+        to.focus();
+      }
+    });
+  }
+
+  /** Open the ticket panel, asking only for what isn't known. */
+  private openTicket(trip: { from?: string; to?: string }): void {
+    const [from, to] = [$<HTMLSelectElement>("#from"), $<HTMLSelectElement>("#to")];
+    if (trip.from) this.start = trip.from;
+    to.value = trip.to ?? "";
+    this.openTab("ticket");
+    this.askTrip();
+    if (this.start && trip.to && this.start !== trip.to) this.showFare(this.start, trip.to);
+    else (this.start ? to : from).focus();
+  }
+
+  /** The questions, before the ticket. */
+  private askTrip(): void {
+    const from = $<HTMLSelectElement>("#from");
+    from.value = this.start ?? "";
+    $("#trip-say").textContent = "";
+    $("#known").hidden = !this.start;
+    $("#ask-from").hidden = !!this.start;
+    if (this.start) $("#known b").textContent = this.net.byId.get(this.start)![0].name;
+    $("#trip").hidden = false;
+    $("#fare").hidden = true;
   }
 
   /** Ask where the person is, then open the nearest or chosen station. */
@@ -106,9 +146,7 @@ export class Ui {
       .join("");
     const go = (id: string) => {
       box.close();
-      const from = $<HTMLSelectElement>("#from");
-      from.value = id;
-      from.dispatchEvent(new Event("change"));
+      this.start = id;
       this.act.select({ station: id });
       this.act.flyToStation(id);
     };
@@ -149,23 +187,45 @@ export class Ui {
   }
 
   private showFare(from: string, to: string) {
-    const box = $("#fare");
     const trip = planTrip(this.net, from, to);
-    if (!trip) {
-      box.innerHTML = `<p class="note">Choose two different stations.</p>`;
-      return;
-    }
-    const steps = trip.legs.map((leg, i) => {
-      const line = leg.from.line;
-      const open = line.stations.filter((s) => s.stop);
-      const towards = leg.to.index > leg.from.index ? open[open.length - 1] : open[0];
-      const go = i ? `Change at ${h(leg.from.name)} to the ${line.name}` : `Take the ${line.name} from ${h(leg.from.name)}`;
-      return `<li style="--c:${line.colour}"><b>${go}</b><br>Board a train going to <b>${h(short(towards.name))}</b><br><span>${leg.stops} stop${leg.stops > 1 ? "s" : ""}, get off at ${h(leg.to.name)}</span></li>`;
+    if (!trip) return;
+    const name = (id: string) => h(this.net.byId.get(id)![0].name);
+    const stripe = trip.legs.map((l) => `<i style="background:${l.from.line.colour};flex:${l.stops}"></i>`).join("");
+    const box = $("#fare");
+    box.innerHTML = `<div class="paper">
+        <p class="top"><span>Chennai Metro 3D</span><span>Fare estimate</span></p>
+        <dl class="ends"><dt>From</dt><dd>${name(from)}</dd><dt>To</dt><dd>${name(to)}</dd></dl>
+        <p class="stripe" aria-hidden="true">${stripe}</p>
+        <dl class="facts"><div><dt>Fare</dt><dd class="price">₹${trip.fare}</dd></div><div><dt>Time</dt><dd>${trip.minutes} min</dd></div><div><dt>Distance</dt><dd>${trip.km.toFixed(1)} km</dd></div><div><dt>Changes</dt><dd>${trip.legs.length - 1 || "None"}</dd></div></dl>
+        <p class="stub">Not valid for travel. Buy tickets at the station.</p>
+      </div>
+      <h3>How to get there</h3>
+      <ol class="steps">${this.directions(trip.legs).join("")}</ol>
+      <div class="acts"><button type="button" class="primary" data-trip="new">New trip</button><button type="button" data-trip="back">Return trip</button></div>
+      <p class="note">One adult, full fare by distance. Mobile QR tickets are reported to cost 20% less. Platform numbers come from public guides, so check the station signs.</p>`;
+    $("#trip").hidden = true;
+    box.hidden = false;
+    $("#ticket").scrollTop = 0;
+  }
+
+  /** Board, change and get off, one step each. */
+  private directions(legs: Trip["legs"]): string[] {
+    const end = legs[legs.length - 1].to;
+    const way = (l: Trip["legs"][number]) => Math.sign(l.to.index - l.from.index);
+    const train = (l: Trip["legs"][number]) => `<b>${l.from.line.name}</b> train towards <b>${h(short(terminus(l.from, way(l)).name))}</b>`;
+    const ride = (l: Trip["legs"][number]) => `${l.stops} stop${l.stops > 1 ? "s" : ""}`;
+    const out = legs.map((l, i) => {
+      const go = platformOf(l.from, way(l));
+      // At Central the Green Line starts from any of its four platforms.
+      const any = go === null && l.from.id === "central" && l.from.line.id === "green";
+      const level = l.from.id === "alandur" ? ` on the ${l.from.line.id === "green" ? "upper" : "lower"} level` : "";
+      if (!i) return `<li style="--c:${l.from.line.colour}"><b class="do">Start at ${h(l.from.name)}</b>${go ? `Go to <b>Platform ${go}</b>${level}. ` : any ? "Check the display for Platform 1, 2, 3 or 4. " : ""}Board the ${train(l)}.<span>${ride(l)}${go || any ? "" : ". Follow the signs to the platform"}</span></li>`;
+      const last = legs[i - 1];
+      const off = platformOf(last.to, way(last));
+      const walk = go ? `Go to <b>Platform ${go}</b>${level}.` : any ? "Go to the Green Line and check the display for Platform 1, 2, 3 or 4." : `Follow the signs to the ${l.from.line.name}.`;
+      return `<li class="change" style="--c:${last.from.line.colour};--c2:${l.from.line.colour}"><b class="do">Change at ${h(l.from.name)}</b>Get off${off ? ` on <b>Platform ${off}</b>` : ""}. ${walk} Board the ${train(l)}${terminus(l.from, way(l)) === l.to ? "" : ` to reach <b>${h(l.to.name)}</b>`}.<span>${ride(l)}</span></li>`;
     });
-    const level = trip.legs.some((l, i) => i > 0 && l.from.id === "alandur") ? " At Alandur, Blue Line trains use the lower level and Green Line trains the upper one." : "";
-    box.innerHTML = `<p class="price"><strong>₹${trip.fare}</strong><span>${trip.km.toFixed(1)} km, about ${trip.minutes} min</span></p>
-      <ol class="steps">${steps.join("")}</ol>
-      <p class="note">${trip.legs.length > 1 ? `Check the platform number on the station signs.${level}` : "Check the platform number on the station signs."} Full fare by distance band; mobile QR tickets are reported to cost 20% less.</p>`;
+    return [...out, `<li style="--c:${end.line.colour}"><b class="do">Get off at ${h(end.name)}</b></li>`];
   }
 
   private wireControls(quality: Quality) {
@@ -198,20 +258,30 @@ export class Ui {
     const q = $<HTMLSelectElement>("#quality");
     q.value = quality;
     q.onchange = () => this.act.quality(q.value as Quality);
-    document.querySelectorAll<HTMLElement>("#tabs button").forEach((b) => (b.onclick = () => this.openTab(document.body.dataset.tab === b.dataset.tab ? "none" : b.dataset.tab!)));
+    document.querySelectorAll<HTMLElement>("button[data-tab]").forEach((b) => (b.onclick = () => {
+      if (document.body.dataset.tab === b.dataset.tab) this.openTab("none");
+      else if (b.dataset.tab === "ticket") this.openTicket({});
+      else this.openTab(b.dataset.tab!);
+    }));
+  }
+
+  /** On phones one sheet shows at a time; wider screens have room for the panels side by side. */
+  private get sheets(): boolean {
+    return $("#tabs").offsetHeight > 0;
   }
 
   private openTab(tab: string) {
     document.body.dataset.tab = tab;
     this.sinceText = 1; // draw the map at once
-    document.querySelectorAll<HTMLElement>("#tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
-    if (tab !== "none") this.card.hidden = true;
+    document.querySelectorAll<HTMLElement>("button[data-tab]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.tab === tab)));
+    // Closing a sheet brings back the card it covered.
+    if (this.sheets) this.card.hidden = tab !== "none" || !this.picked;
   }
 
   /** Show a train or station, or close the card. */
   show(p: Picked): void {
     this.picked = p;
-    this.openTab("none");
+    if (p && this.sheets) this.openTab("none");
     this.card.hidden = !p;
     this.card.scrollTop = 0;
     this.card.classList.toggle("wide", !!p && "station" in p && this.net.byId.get(p.station)![0].underground);
@@ -296,10 +366,7 @@ export class Ui {
     if (!act || !p) return;
     if (act === "close") return this.act.select(null);
     if ("station" in p) {
-      const sel = $<HTMLSelectElement>(act === "from" ? "#from" : "#to");
-      sel.value = p.station;
-      sel.dispatchEvent(new Event("change"));
-      this.openTab("ticket");
+      this.openTicket({ [act]: p.station });
       return;
     }
     if (act === "follow") this.act.follow(p.train);
@@ -410,8 +477,8 @@ export class Ui {
 
   /** How far the open sheet pushes the middle of the free view up, in pixels. Zero where panels sit at the sides. */
   private lift(): number {
-    if (!$("#tabs").offsetHeight) return 0;
-    const sheet = this.card.hidden ? ["#ticket", "#map", "#view"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
+    if (!this.sheets) return 0;
+    const sheet = this.card.hidden ? ["#ticket", "#map"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
     if (!sheet) return 0;
     const middle = ($("#top").getBoundingClientRect().bottom + sheet.getBoundingClientRect().top) / 2;
     return Math.max(0, innerHeight / 2 - middle);

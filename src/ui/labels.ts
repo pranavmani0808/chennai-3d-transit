@@ -9,7 +9,7 @@ export class Labels {
   private readonly items: { el: HTMLElement; s: Station; at: Vector3; major: boolean; w: number }[] = [];
   private readonly tag = document.createElement("div");
   private readonly p = new Vector3();
-  private readonly panels = document.querySelectorAll<HTMLElement>(".glass");
+  private readonly panels = document.querySelectorAll<HTMLElement>(".glass, #open button");
   private covered: [number, number, number, number][] = [];
   private age = 99;
 

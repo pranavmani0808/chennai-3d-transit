@@ -2,7 +2,7 @@
 
 The Blue, Green and Yellow lines of Chennai Metro running through a 3D city made from open map data.
 See how many trains are running, tap one to see where it is going and how long it will take, and look up
-a ticket price and where to change lines.
+a fare shown as a ticket, and step-by-step directions for changing lines.
 
 Train positions and times are **estimates from a modelled timetable**, not live tracking.
 

@@ -27,14 +27,21 @@
 
     <section id="card" class="glass" aria-label="Train or station" hidden></section>
 
+    <div id="open">
+      <button type="button" class="primary" data-tab="ticket" id="fare-open">Ticket fare</button>
+      <button type="button" data-tab="view" id="filters">Filters</button>
+    </div>
+
     <section id="ticket" class="glass panel" aria-labelledby="ticket-h">
-      <h2 id="ticket-h">Ticket price</h2>
+      <header><h2 id="ticket-h">Ticket fare</h2><button type="button" class="close" id="ticket-close" aria-label="Close">✕</button></header>
       <form id="trip">
-        <label>From <select id="from"></select></label>
-        <button type="button" id="swap" aria-label="Swap from and to">⇅</button>
-        <label>To <select id="to"></select></label>
+        <p id="known" hidden>From <b></b> <button type="button" id="change-from">Change</button></p>
+        <label id="ask-from">Where are you starting from? <select id="from"></select></label>
+        <label>Where do you want to go? <select id="to"></select></label>
+        <p id="trip-say" role="alert"></p>
+        <button type="submit" class="primary">Show ticket</button>
       </form>
-      <div id="fare" aria-live="polite"></div>
+      <div id="fare" aria-live="polite" hidden></div>
     </section>
 
     <section id="map" class="glass panel" aria-labelledby="map-h">
@@ -43,15 +50,19 @@
       <button type="button" id="whole">Whole city</button>
     </section>
 
-    <section id="view" class="glass panel" aria-label="View and time">
+    <section id="view" class="glass panel" aria-labelledby="view-h">
+      <h2 id="view-h">Filters</h2>
+      <h3>Time</h3>
       <div class="set" role="group" aria-label="Time">
         <button type="button" id="live" aria-pressed="true">Live now</button>
         <button type="button" id="pause" aria-pressed="false">Pause</button>
         <button type="button" data-speed="0.25">0.25x</button><button type="button" data-speed="1">1x</button><button type="button" data-speed="10">10x</button><button type="button" data-speed="60">60x</button>
       </div>
+      <h3>Light</h3>
       <div class="set" role="group" aria-label="Light">
         <button type="button" data-light="clock" aria-pressed="true">Real light</button><button type="button" data-light="7">Morning</button><button type="button" data-light="12">Noon</button><button type="button" data-light="18">Dusk</button><button type="button" data-light="22">Night</button>
       </div>
+      <h3>Show</h3>
       <div class="set" role="group" aria-label="Show">
         <button type="button" id="rain" aria-pressed="false">Rain</button><button type="button" id="traffic" aria-pressed="true">Traffic</button><button type="button" id="names" aria-pressed="true">Labels</button>
         <label class="inline">Quality <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
@@ -72,7 +83,7 @@
     </dialog>
 
     <nav id="tabs" class="glass" aria-label="Panels">
-      <button type="button" data-tab="ticket">Ticket price</button><button type="button" data-tab="map">Live map</button><button type="button" data-tab="view">View</button>
+      <button type="button" data-tab="ticket">Ticket fare</button><button type="button" data-tab="map">Live map</button>
     </nav>
 
     <footer id="credits">
