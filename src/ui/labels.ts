@@ -1,5 +1,6 @@
 import { Vector3, type PerspectiveCamera } from "three";
 import type { Network, Station } from "../sim/network.ts";
+import { endsLine, type FutureShow } from "../sim/future.ts";
 import type { Env } from "../render/env.ts";
 import type { TrainView } from "../render/trains.ts";
 import { boxOf } from "./page.ts";
@@ -7,30 +8,46 @@ import { boxOf } from "./page.ts";
 /** Station names over the 3D view, plus where the chosen train is going. */
 export class Labels {
   enabled = true;
-  private readonly items: { el: HTMLElement; s: Station; at: Vector3; major: boolean; w: number }[] = [];
+  private readonly items: { el: HTMLElement; s: Station; at: Vector3; major: boolean; w: number; opens: number }[] = [];
   private readonly tag = document.createElement("div");
   private readonly p = new Vector3();
   private readonly panels = document.querySelectorAll<HTMLElement>(".glass, #open button");
   private covered: [number, number, number, number][] = [];
   private age = 99;
 
+  private readonly root = document.querySelector("#labels")!;
+  /** The date on the Phase 2 slider, or null when those lines are hidden. */
+  private at: number | null = null;
+
   constructor(net: Network) {
-    const root = document.querySelector("#labels")!;
+    this.add(net, () => 0);
+    this.tag.className = "train";
+    this.tag.hidden = true;
+    this.root.append(this.tag);
+  }
+
+  private add(net: Network, opens: (id: string) => number) {
+    const named = new Set(this.items.map((i) => i.s.name));
     for (const list of net.byId.values()) {
       const s = list[0];
+      // One name is enough where lines meet.
+      if (named.has(s.name)) continue;
+      named.add(s.name);
       const el = document.createElement("div");
       el.textContent = s.name;
       el.style.setProperty("--c", s.line.colour);
-      root.append(el);
-      const ends = s.index === 0 || s === s.line.stations[s.line.stations.length - 1];
+      this.root.append(el);
       const top = Math.max(...list.map((x) => x.rail));
-      this.items.push({ el, s, at: new Vector3(s.x, Math.max(9, top + 13), s.z), major: list.length > 1 || ends, w: el.offsetWidth });
+      this.items.push({ el, s, at: new Vector3(s.x, Math.max(9, top + 13), s.z), major: list.length > 1 || endsLine(s), w: el.offsetWidth, opens: opens(s.id) });
     }
     // Interchanges and termini claim their space first.
-    this.items.sort((a, b) => Number(b.major) - Number(a.major));
-    this.tag.className = "train";
-    this.tag.hidden = true;
-    root.append(this.tag);
+    this.items.sort((a, b) => Number(b.major) - Number(a.major) || Number(a.opens > 0) - Number(b.opens > 0));
+  }
+
+  future(show: FutureShow | null): void {
+    if (show && !this.items.some((i) => i.opens)) this.add(show.data.net, (id) => show.data.info.get(id)!.opens);
+    this.at = show?.at ?? null;
+    for (const i of this.items) i.el.classList.toggle("soon", i.opens > (show?.at ?? 0));
   }
 
   /** The station whose name is at this point of the screen. */
@@ -71,7 +88,7 @@ export class Labels {
     } else this.tag.hidden = true;
     const on = this.enabled && !env.underground;
     for (const i of this.items) {
-      if (on) place(i.el, i.at, i.w, i.major ? Infinity : 9000);
+      if (on && (!i.opens || this.at !== null)) place(i.el, i.at, i.w, i.major ? Infinity : 9000);
       else i.el.hidden = true;
     }
   }

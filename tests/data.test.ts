@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
 import { toXZ } from "../src/sim/geo.ts";
+import { isFuture, readFuture } from "../src/sim/future.ts";
 import { buildNetwork } from "../src/sim/network.ts";
 import { decodeTile } from "../src/vendor/cm3d/three/world/tileFormat.ts";
 
@@ -78,4 +79,27 @@ test("every underground station has street entrances near it", () => {
     assert.ok(at?.length >= 3, s.name);
     for (const [x, z] of at) assert.ok(Math.hypot(x - s.x, z - s.z) < 100, s.name);
   }
+});
+
+test("Phase 2 lines stay apart from the open network and are in order", () => {
+  const f = readFuture(json("future.json"));
+  const open = new Set(metro.lines.flatMap((l: { stations: { id: string }[] }) => l.stations.map((s) => s.id)));
+  assert.deepEqual(f.net.lines.map((l) => l.stations.length), [48, 45, 10]);
+  assert.equal(f.steps[0].at, 0);
+  for (const l of f.net.lines) {
+    l.stations.forEach((s, i) => {
+      assert.ok(isFuture(s.id) && !open.has(s.id), s.id);
+      assert.ok(i === 0 || s.d - l.stations[i - 1].d > 300, `${s.name} is too close to the one before`);
+      assert.ok(f.info.get(s.id)!.opens > 2027, s.name);
+      assert.ok(s.nameTa, `${s.name} has a Tamil name`);
+    });
+    // Sections cover the line end to end.
+    const parts = f.sections.filter((s) => s.line === l);
+    assert.equal(parts[0].a, 0);
+    parts.slice(1).forEach((s, i) => assert.equal(s.a, parts[i].b));
+    assert.ok(Math.abs(parts[parts.length - 1].b - l.alignment.length) < 20, l.name);
+  }
+  // Where the Red Line crosses the Purple Line it is on the level above.
+  const at = (id: string) => f.net.byId.get(id)![0].rail;
+  assert.ok(at("red:sholinganallur") - at("purple:sholinganallur") >= 9);
 });

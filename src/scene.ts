@@ -1,6 +1,7 @@
 import { ACESFilmicToneMapping, Mesh, PCFShadowMap, Scene, Vector3, WebGLRenderer, type Object3D, type PerspectiveCamera } from "three";
 import { chennaiNow, type SimClock } from "./sim/clock.ts";
 import type { Network } from "./sim/network.ts";
+import { stationsOf, type FutureShow } from "./sim/future.ts";
 import type { LineTimetable, TrainState } from "./sim/timetable.ts";
 import { TrafficSim, type RoadJson } from "./sim/traffic.ts";
 import { Baked } from "./render/baked.ts";
@@ -14,6 +15,7 @@ import { Signals } from "./render/signals.ts";
 import { Sky } from "./render/sky.ts";
 import { loadEntrances, Stations } from "./render/stations.ts";
 import { Track } from "./render/track.ts";
+import type { FutureLines } from "./render/future.ts";
 import { Trains, type TrainView } from "./render/trains.ts";
 import { Vehicles } from "./render/vehicles.ts";
 import { View } from "./render/view.ts";
@@ -126,6 +128,26 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     track.detail = level.fine;
     void city.setQuality(level);
   };
+  let future: { lines: FutureLines; show: FutureShow } | null = null;
+  const showFuture = async (show: FutureShow | null) => {
+    labels.future(show);
+    if (show && !future) {
+      const { FutureLines } = await import("./render/future.ts");
+      if (!future) {
+        future = { lines: new FutureLines(show.data, env), show };
+        scene.add(future.lines.group);
+        view.widen(stationsOf(show.data));
+      }
+    }
+    if (!future) return;
+    if (show) {
+      if (!future.lines.group.visible || future.show === show) view.allLines();
+      future.show = show;
+      future.lines.setStep(show.at);
+    }
+    future.lines.group.visible = !!show;
+    await Promise.all([city.showFuture(!!show), ground.showFuture(BASE, !!show)]);
+  };
   const select = (p: Picked) => {
     picked = p;
     if (!p) view.release();
@@ -146,6 +168,7 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     light: (l) => (light = l),
     rain: (on) => (raining = on),
     traffic: (on) => (vehicles.enabled = on),
+    future: (show) => void showFuture(show).catch((e) => console.error(e)),
     labels: (on) => (labels.enabled = on),
     quality: (q) => {
       setQuality(q);
@@ -167,7 +190,7 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     const { x, y } = spot(e);
     if (Math.hypot(x - down.x, y - down.y) > 7 || e.timeStamp - down.t > 500) return;
     const named = labels.under(x, y);
-    if (named) return select({ station: named });
+    if (named) return ui.tap({ station: named });
     const p = new Vector3();
     const away = (at: Vector3) => {
       p.copy(at).project(view.camera);
@@ -187,12 +210,12 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
       }
     }
     if (!hit)
-      for (const l of net.lines)
+      for (const l of [...net.lines, ...(future?.lines.group.visible ? future.show.data.net.lines : [])])
         for (const s of l.stations) {
           const d = away(new Vector3(s.x, Math.max(4, s.rail), s.z));
           if (d < best) [best, hit] = [d, { station: s.id }];
         }
-    if (hit) select(hit);
+    if (hit) ui.tap(hit);
   });
   addEventListener("resize", () => (resized = true));
   keepWhole(() => (resized = true));
@@ -276,6 +299,7 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     track.update(env, indoors ? hall.camera.position : view.camera.position);
     signals.update(env, tables);
     stations.update(env);
+    if (future?.lines.group.visible) future.lines.update(dt, env);
     vehicles.update(dt, clock.rate, env);
     lamps.update(env);
     rain.update(env, view.camera.position);
@@ -339,7 +363,7 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
   };
   let shown = 0;
   const stats = { ready: false, fps: 0, calls: 0, triangles: 0, ratio };
-  if (debug || query.has("shot")) Object.assign(window, { __metro: { stats, clock, view, hall, env, tables, trains, select, renderer, chennaiNow, QUALITY, setQuality, city, sky, vehicles, post } });
+  if (debug || query.has("shot")) Object.assign(window, { __metro: { stats, clock, view, hall, env, tables, trains, select, renderer, chennaiNow, QUALITY, setQuality, city, sky, vehicles, post, tap: (station: string) => ui.tap({ station }) } });
   // Phones short of memory take the 3D away; carry on without it.
   canvas.addEventListener("webglcontextlost", () => !stopped && tooSlow("This device ran out of room for 3D, so here is the simple map."));
   return {

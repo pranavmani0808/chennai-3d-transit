@@ -77,11 +77,12 @@ h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 #open { position: fixed; z-index: 2; top: 158px; left: var(--gap); width: 320px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #open button { min-height: 46px; font-size: 16px; }
 #open button:not(.primary, [aria-expanded="true"]) { background: #161c25; }
-#ticket, #next, #track, #view { display: none; top: 268px; left: var(--gap); width: 320px; max-height: calc(100% - 308px); overflow: auto; }
+#ticket, #next, #track, #view, #future { display: none; top: 322px; left: var(--gap); width: 320px; max-height: calc(100% - 362px); overflow: auto; }
+#filters { grid-column: 1 / -1; }
 [data-tab="view"] #view { display: grid; gap: 8px; }
 #view h3 { font-size: 13px; font-weight: 600; color: var(--dim); }
-[data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track { display: block; }
-#ticket > header, #next > header, #track > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+[data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track, [data-tab="future"] #future { display: block; }
+#ticket > header, #next > header, #track > header, #future > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .close { min-height: 36px; width: 36px; padding: 0; flex: none; }
 #trip { display: grid; gap: 12px; }
 #trip label, #next label, #track label { color: var(--dim); font-size: 14px; }
@@ -91,6 +92,13 @@ h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 #known b { color: var(--text); flex: 1; }
 #trip-say { color: var(--accent); }
 #trip-say:empty { display: none; }
+#future label { color: var(--dim); font-size: 14px; } #future-when { display: block; color: var(--text); font-size: 20px; font-weight: 700; }
+#year { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+#future-list { display: grid; gap: 8px; margin-top: 10px; }
+#future-list li { padding: 7px 10px; border-left: 5px dashed var(--c); border-radius: 4px 9px 9px 4px; background: var(--raise); font-size: 14px; }
+#future-list li.on { border-left-style: solid; } #future-list li.on span { color: var(--accent); }
+#future-list span, #future-list small { display: block; color: var(--dim); font-size: 13px; } #future-list small { font-size: 12px; }
+#future-at { margin-bottom: 10px; padding: 9px 11px; border-radius: 9px; background: var(--raise); } #future-at h3 { font-size: 16px; }
 /* The ticket: paper with a torn-off stub. */
 .paper { --ink: #1d2430; background: #f7f1e1; color: var(--ink); border-radius: 10px; padding: 12px 14px 0; -webkit-mask: radial-gradient(circle 8px at 0 calc(100% - 38px), #0000 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 8px at 100% calc(100% - 38px), #0000 98%, #000) right / 51% 100% no-repeat; mask: radial-gradient(circle 8px at 0 calc(100% - 38px), #0000 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 8px at 100% calc(100% - 38px), #0000 98%, #000) right / 51% 100% no-repeat; }
 .paper .top { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; }
@@ -217,7 +225,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
 .set button { min-height: 36px; padding: 0 10px; font-size: 14px; }
 .inline { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 14px; }
 .inline select { min-height: 36px; width: auto; color: var(--text); }
-#tabs { display: none; }
+#tabs, #tabs [data-tab="future"] { display: none; }
 
 /* The card says it too. */
 #closed:has(~ #card:not([hidden])) { display: none; }
@@ -226,6 +234,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
 
 #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
 #labels div { position: absolute; left: 0; top: 0; padding: 2px 8px 2px 7px; border-radius: 6px; border-left: 4px solid var(--c); background: rgb(10 14 20 / 0.78); font-size: 12.5px; font-weight: 600; white-space: nowrap; will-change: transform; }
+#labels .soon { border-left-style: dashed; color: #c3ccd5; }
 #labels .train { background: var(--c); color: #0b0e13; border: 0; padding: 3px 9px; }
 #debug { position: fixed; z-index: 5; left: var(--gap); bottom: 44px; margin: 0; padding: 8px 10px; background: rgb(0 0 0 / 0.72); font: 12px/1.5 ui-monospace, monospace; border-radius: 8px; }
 
@@ -254,19 +263,22 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   .inside .more { display: none; }
   .inside #open { display: none; }
   /* Filters sits under the header and opens downwards. */
-  #open { display: block; top: 84px; left: auto; right: var(--gap); width: auto; }
-  #fare-open, #next-open, #track-open, [data-tab="ticket"] #open, [data-tab="next"] #open, [data-tab="track"] #open { display: none; }
+  #open { display: flex; top: 84px; left: auto; right: var(--gap); width: auto; }
+  #fare-open, #next-open, #track-open, [data-tab="ticket"] #open, [data-tab="next"] #open, [data-tab="track"] #open, [data-tab="future"] #open { display: none; }
   /* An open sheet covers the platforms. */
   body:not([data-tab="none"]) :is(#inside-acts, #platforms) { visibility: hidden; }
   #open button { min-height: 44px; }
   #view { top: 136px; left: var(--gap); right: var(--gap); width: auto; max-width: 480px; margin-left: auto; max-height: calc(100% - var(--foot, 44px) - 208px); }
   #tabs { display: flex; gap: 6px; left: var(--gap); right: var(--gap); bottom: calc(var(--foot, 44px) + 6px); padding: 6px; }
   #tabs button { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; font-size: 14px; white-space: normal; line-height: 1.2; }
-  #ticket, #next, #track, #map { display: none; }
+  #ticket, #next, #track, #map, #future { display: none; }
   #count span, #per-line { font-size: 13px; white-space: nowrap; }
-  #ticket, #next, #track, #map, #card { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 208px)); overflow: auto; }
+  #ticket, #next, #track, #map, #future, #card { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 208px)); overflow: auto; }
   #ticket, #next, #track { max-height: calc(100% - var(--foot, 44px) - 172px); }
   [data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track, [data-tab="map"] #map { display: block; }
+  [data-tab="future"] #future { display: block; max-height: min(38vh, calc(100% - var(--foot, 44px) - 208px)); }
+  #future label { display: flex; align-items: baseline; gap: 8px; } #future-when { font-size: 16px; } #future label, #future-when { white-space: nowrap; }
+  #future > header { margin-bottom: 0; }
   .brief-row { display: revert; }
   #chip { bottom: auto; top: 136px; max-width: calc(100% - 16px); }
   body:not([data-tab="none"]) #chip, .inside #chip, #card:not([hidden]) ~ #chip, #chip:has(~ #card:not([hidden])) { display: none; }
@@ -287,6 +299,12 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
 /* On its side: the ticket sits beside the directions. */
 @media (max-height: 500px) and (min-width: 560px) {
   #top { max-width: min(480px, calc(100% - 110px)); }
+  /* There is room for it among the tabs here. */
+  #future-open { display: none; } #tabs [data-tab="future"] { display: block; }
+  #future label { font-size: 0; gap: 0; }
+  /* Beside the map, in place of the tabs. */
+  [data-tab="future"] #future { left: auto; width: min(300px, 45%); top: var(--gap); bottom: calc(var(--foot, 44px) + 6px); max-height: none; }
+  [data-tab="future"] #top { max-width: calc(55% - 24px); } [data-tab="future"] #tabs { visibility: hidden; }
   #card, #map, #next, #track { max-height: calc(100% - var(--foot, 44px) - 160px); }
   #ticket { max-height: calc(100% - var(--foot, 44px) - 88px); z-index: 3; }
   #open { top: var(--gap); }
@@ -306,6 +324,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #fare h3 { margin: 0; }
 }
 @media (max-width: 360px) {
+  #future label { font-size: 0; gap: 0; }
   .next ol { gap: 3px; } .next ol span { font-size: 10.5px; letter-spacing: -0.02em; }
   #platforms b { font-size: 12.5px; white-space: normal; }
   #platforms button { padding: 5px 7px; }

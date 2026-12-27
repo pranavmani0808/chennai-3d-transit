@@ -1,3 +1,4 @@
+import { isFuture, loadFuture, stationsOf, type FutureShow } from "../sim/future.ts";
 import type { Network, Station } from "../sim/network.ts";
 import type { SimClock } from "../sim/clock.ts";
 import { toXZ } from "../sim/geo.ts";
@@ -40,6 +41,8 @@ export interface Actions {
   boards(lines: { to: string; platform: number | null; times: string }[]): void;
   /** Move the picture up by this many pixels. */
   lift(px: number): void;
+  /** Show the Phase 2 lines as they would be on a date, or hide them. */
+  future(show: FutureShow | null): void;
   /** Change between the 3D city and the simple map. */
   view(kind: "3d" | "simple"): void;
 }
@@ -175,7 +178,7 @@ export class Ui {
     const ways = this.tables.flatMap((t) => ([1, -1] as const).map((dir) => `<option value="${t.line.id}${dir}">${t.line.name} to ${h(short(terminus(t.line.stations[0], dir).name))}</option>`));
     $("#track-way").innerHTML = `<option value="">All trains</option>${ways.join("")}`;
     $("#track-way").onchange = () => (this.sinceText = 1);
-    $("#next-close").onclick = $("#track-close").onclick = () => this.openTab("none");
+    $("#next-close").onclick = $("#track-close").onclick = $("#future-close").onclick = () => this.openTab("none");
     for (const id of ["#next", "#track"])
       $(id).addEventListener("click", (e) => {
         const name = (e.target as HTMLElement).closest<HTMLElement>("[data-train]")?.dataset.train;
@@ -418,6 +421,7 @@ export class Ui {
       if (document.body.dataset.tab === b.dataset.tab) this.openTab("none");
       else if (b.dataset.tab === "ticket") this.openTicket({});
       else if (b.dataset.tab === "next") this.openNext();
+      else if (b.dataset.tab === "future") void this.openFuture();
       else this.openTab(b.dataset.tab!);
     }));
   }
@@ -442,6 +446,7 @@ export class Ui {
     this.act.labels(on("#names"));
     const light = $('[data-light][aria-pressed="true"]').dataset.light!;
     if (light !== "clock") this.act.light(Number(light));
+    if (document.body.dataset.tab === "future" && this.future) this.act.future(this.future);
   }
 
   /** The 3D city is on its way. */
@@ -466,7 +471,69 @@ export class Ui {
     return $("#tabs").offsetHeight > 0;
   }
 
+  private future: FutureShow | null = null;
+
+  /** The Phase 2 lines show only while their panel is open. */
+  private async openFuture(): Promise<void> {
+    this.goInside(null);
+    this.openTab("future");
+    // Say how much of the screen the sheet covers first, so the lines are fitted above it.
+    this.act.lift(this.lift());
+    if (this.future) return this.act.future(this.future);
+    try {
+      const data = await loadFuture(`${import.meta.env.BASE_URL}data/`);
+      this.future = { data, at: 0 };
+    } catch (e) {
+      console.error(e);
+      $("#future-list").textContent = "The future lines could not load. Check your connection, then open this again.";
+      return;
+    }
+    const slider = $<HTMLInputElement>("#year");
+    slider.max = String(this.future.data.steps.length - 1);
+    slider.disabled = false;
+    slider.oninput = () => {
+      this.future = { data: this.future!.data, at: this.future!.data.steps[Number(slider.value)].at };
+      this.act.future(this.future);
+      this.fillFuture();
+    };
+    $("#future-checked").textContent = `Dates checked ${this.future.data.checked}.`;
+    this.fillFuture();
+    if (document.body.dataset.tab === "future") this.act.future(this.future);
+  }
+
+  private fillFuture() {
+    const { data, at } = this.future!;
+    const step = data.steps.find((s) => s.at === at)!;
+    const said = at ? `${step.label} (expected)` : "Today";
+    $("#future-when").textContent = said;
+    $("#year").setAttribute("aria-valuetext", said);
+    const open = data.sections.filter((s) => s.opens <= at);
+    const km = open.reduce((n, s) => n + s.b - s.a, 0) / 1000;
+    const known = new Set(this.net.lines.flatMap((l) => l.stations.map((s) => s.name)));
+    const stops = new Set(stationsOf(data).filter((s) => data.info.get(s.id)!.opens <= at && !known.has(s.name)).map((s) => s.name)).size;
+    $("#future-sum").textContent = at ? `${stops} new stations and ${km.toFixed(0)} km of new line would be open.` : "Dashed lines are planned or under construction. Move the slider to see them open.";
+    const row = (r: { opens: number; when: string; source: string }, colour: string, name: string, text: string) => `<li class="${r.opens <= at ? "on" : ""}" style="--c:${colour}"><b>${name}</b> ${h(text)}<span>${r.opens <= at ? "Open by then" : "Not open yet"}. Expected ${r.when[0].toLowerCase() === "s" ? r.when : r.when.replace(/^[A-Z]/, (c) => c.toLowerCase())}</span><small>${h(r.source)}</small></li>`;
+    const rows = [...data.sections.map((s) => ({ opens: s.opens, html: row(s, s.line.colour, s.line.name, `${s.from} to ${s.to}`) })), ...data.also.map((s) => ({ opens: s.opens, html: row(s, s.colour, s.name, s.text) }))];
+    $("#future-list").innerHTML = rows.sort((a, b) => a.opens - b.opens).map((r) => r.html).join("");
+  }
+
+  /** A tap on the map: a train, an open station, or one that is not open yet. */
+  tap(p: Picked): void {
+    if (!p || !("station" in p) || !isFuture(p.station)) return this.act.select(p);
+    const { data } = this.future!;
+    const s = data.net.byId.get(p.station)![0];
+    const i = data.info.get(p.station)!;
+    const lines = data.net.lines.filter((l) => l.stations.some((x) => x.name === s.name)).map((l) => l.name);
+    $("#future-at").innerHTML = `<h3>${h(s.name)}</h3>${s.nameTa ? `<p lang="ta">${h(s.nameTa)}</p>` : ""}<p><i class="dot" style="--c:${s.line.colour}"></i>${lines.join(" and ")}, ${s.underground ? "underground" : "elevated"}</p><p>Not open yet. Expected: ${i.when}.</p>${i.approx ? '<p class="note">The position on this map is approximate.</p>' : ""}`;
+    $("#future-at").hidden = false;
+    $("#future").scrollTop = 0;
+  }
+
   private openTab(tab: string) {
+    if (document.body.dataset.tab === "future" && tab !== "future") {
+      this.act.future(null);
+      $("#future-at").hidden = true;
+    }
     document.body.dataset.tab = tab;
     this.sinceText = 1; // draw the map at once
     document.querySelectorAll<HTMLElement>("button[data-tab]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.tab === tab)));
@@ -776,8 +843,9 @@ export class Ui {
   /** How far the open sheet pushes the middle of the free view up, in pixels. Zero where panels sit at the sides. */
   private lift(): number {
     if (!this.sheets) return 0;
-    const sheet = this.card.hidden ? ["#ticket", "#next", "#track", "#map"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
-    if (!sheet) return 0;
+    const sheet = this.card.hidden ? ["#ticket", "#next", "#track", "#map", "#future"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
+    // A sheet at the side leaves the middle free.
+    if (!sheet || boxOf(sheet).width < width() / 2) return 0;
     const middle = (boxOf($("#top")).bottom + boxOf(sheet).top) / 2;
     return Math.max(0, height() / 2 - middle);
   }

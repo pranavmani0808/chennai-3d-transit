@@ -72,6 +72,7 @@ async function start() {
     light: () => {},
     rain: () => {},
     traffic: () => {},
+    future: (show) => map.setFuture(show),
     labels: (on) => (names = on),
     quality: (q) => keep.set("quality", q),
     eye: () => ({ x: 0, z: 0, fx: 0, fz: 0 }),
@@ -91,7 +92,7 @@ async function start() {
   // The panels talk to whichever map is showing.
   const act = { ...simple };
   const ui = new Ui(net, tables, clock, act, quality);
-  const map = new SimpleMap(net, tables, (hit) => act.select(hit));
+  const map = new SimpleMap(net, tables, (hit) => ui.tap(hit));
   keepWhole(() => {});
   const why = query.get("view") === "simple" || keep.get("view") === "simple" ? " " : query.get("view") === "3d" || keep.get("view") === "3d" ? "" : tooWeak();
   const uncover = () => document.querySelector("#loading")!.classList.add("done");
@@ -157,7 +158,7 @@ async function start() {
   if (why) {
     uncover();
     if (at && net.byId.has(at)) simple.flyToStation(at);
-    if (testing || query.has("debug")) Object.assign(window, { __metro: { stats: { ready: true }, clock, tables, map, select: (p: Picked) => act.select(p) } });
+    if (testing || query.has("debug")) Object.assign(window, { __metro: { stats: { ready: true }, clock, tables, map, select: (p: Picked) => act.select(p), tap: (station: string) => ui.tap({ station }) } });
   } else {
     if (!testing) setTimeout(uncover, Math.max(0, PATIENCE - performance.now()));
     void load3d();

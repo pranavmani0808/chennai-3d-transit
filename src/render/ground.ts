@@ -37,6 +37,7 @@ export class Ground {
     m.receiveShadow = true;
     m.matrixAutoUpdate = false;
     this.group.add(m);
+    return m;
   }
 
   async load(base: string): Promise<void> {
@@ -52,6 +53,14 @@ export class Ground {
       }
     this.add(waterGeometry(water), this.water, FLAT.water);
     this.add(streetGeometry(roads), this.streets, FLAT.streets);
+  }
+
+  private future: Mesh | null = null;
+
+  /** Streets along the Phase 2 lines. */
+  async showFuture(base: string, on: boolean): Promise<void> {
+    if (!this.future && on) this.future = this.add(streetGeometry(await gunzip(`${base}roads-future.bin`)), this.streets, FLAT.streets);
+    if (this.future) this.future.visible = on;
   }
 
   /** Is there water close enough to see reflections in? */

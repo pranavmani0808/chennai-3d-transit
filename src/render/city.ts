@@ -101,19 +101,57 @@ export class City {
 
   /** A lighter city leaves out the bands farther from the lines. */
   private buildBoxes(bands: string[]) {
-    const count = bands.reduce((n, m) => n + this.index.boxes[m], 0);
+    for (const t of this.tiles.values()) {
+      if (t.boxes) {
+        this.group.remove(t.boxes);
+        t.boxes.dispose();
+        t.boxes = undefined;
+      }
+    }
+    for (const [key, mesh] of this.squares(bands)) {
+      // A box can fall in a square with no tile of its own (its box centre is just over the edge).
+      let t = this.tiles.get(key);
+      if (!t) {
+        const [tx, tz] = key.split("_").map(Number);
+        t = { key, tx, tz, state: "ready" };
+        this.tiles.set(key, t);
+      }
+      mesh.visible = !t.detail;
+      t.boxes = mesh;
+      this.group.add(mesh);
+    }
+  }
+
+  private future: Group | null = null;
+
+  /** Simple blocks along the Phase 2 lines, fetched the first time they are wanted. */
+  async showFuture(on: boolean): Promise<void> {
+    if (!this.future) {
+      if (!on) return;
+      this.future = new Group();
+      this.group.add(this.future);
+      this.bands.set("future", new Uint8Array(await gunzip(`${this.base}city-future.bin`)));
+      for (const mesh of this.squares(["future"], 4 * TILE_M).values()) this.future.add(mesh);
+      this.nextScan = 0;
+    }
+    this.future.visible = on;
+  }
+
+  /** One mesh of boxes for each square of the city. */
+  private squares(bands: string[], size = TILE_M): Map<string, InstancedMesh> {
+    const count = bands.reduce((n, m) => n + this.bands.get(m)!.length / RECORD, 0);
     const rows = new Uint8Array(count * RECORD);
     let from = 0;
     for (const m of bands) {
-      const n = this.index.boxes[m];
       const b = this.bands.get(m)!;
+      const n = b.length / RECORD;
       for (let c = 0; c < RECORD; c++) for (let i = 0; i < n; i++) rows[(from + i) * RECORD + c] = b[c * n + i];
       from += n;
     }
     const v = new DataView(rows.buffer);
     const per = new Map<string, number[]>();
     for (let i = 0; i < count; i++) {
-      const key = `${Math.floor(v.getInt32(i * RECORD, true) / 10 / TILE_M)}_${Math.floor(-v.getInt32(i * RECORD + 4, true) / 10 / TILE_M)}`;
+      const key = `${Math.floor(v.getInt32(i * RECORD, true) / 10 / size)}_${Math.floor(-v.getInt32(i * RECORD + 4, true) / 10 / size)}`;
       const list = per.get(key);
       if (list) list.push(i);
       else per.set(key, [i]);
@@ -123,13 +161,7 @@ export class City {
     const p = new Vector3();
     const s = new Vector3();
     const up = new Vector3(0, 1, 0);
-    for (const t of this.tiles.values()) {
-      if (t.boxes) {
-        this.group.remove(t.boxes);
-        t.boxes.dispose();
-        t.boxes = undefined;
-      }
-    }
+    const out = new Map<string, InstancedMesh>();
     for (const [key, list] of per) {
       const mesh = new InstancedMesh(this.unit, this.mats.box, list.length);
       // Every other one first, so drawing part of the list thins the city evenly.
@@ -143,17 +175,9 @@ export class City {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
       mesh.matrixAutoUpdate = false;
-      // A box can fall in a square with no tile of its own (its box centre is just over the edge).
-      let t = this.tiles.get(key);
-      if (!t) {
-        const [tx, tz] = key.split("_").map(Number);
-        t = { key, tx, tz, state: "ready" };
-        this.tiles.set(key, t);
-      }
-      mesh.visible = !t.detail;
-      t.boxes = mesh;
-      this.group.add(mesh);
+      out.set(key, mesh);
     }
+    return out;
   }
 
   private unload(t: Tile) {
@@ -222,7 +246,9 @@ export class City {
     this.nextScan -= dt;
     if (this.nextScan > 0) return;
     this.nextScan = 0.3;
-    for (const t of this.tiles.values()) if (t.boxes) t.boxes.count = env.altitude > 5000 ? Math.ceil(t.boxes.instanceMatrix.count * this.level.thin) : t.boxes.instanceMatrix.count;
+    // From very high up a phone draws only a hint of the city.
+    const thin = env.altitude < 5000 ? 1 : env.altitude > 30_000 ? this.level.thin ** 2 : this.level.thin;
+    for (const m of [...[...this.tiles.values()].flatMap((t) => t.boxes ?? []), ...((this.future?.children ?? []) as InstancedMesh[])]) m.count = Math.ceil(m.instanceMatrix.count * thin);
     // From high up only the simple blocks are needed.
     const reach = env.altitude > 900 ? -SLACK - 1 : this.level.detail;
     const away = (t: Tile) => {

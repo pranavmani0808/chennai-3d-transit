@@ -215,17 +215,7 @@ def main():
     # Whole-city boxes, nearest the lines first.
     away = shapely.distance(lines, polys)
     order = np.argsort(away, kind="stable")
-    c4 = shapely.get_coordinates(shapely.oriented_envelope(polys)).reshape(-1, 5, 2)[order]
-    e1, e2 = c4[:, 1] - c4[:, 0], c4[:, 2] - c4[:, 1]
-    mid = (c4[:, 0] + c4[:, 2]) / 2
-    box = np.zeros(len(polys), np.dtype([("x", "<i4"), ("y", "<i4"), ("w", "<u2"), ("l", "<u2"), ("a", "u1"), ("h", "u1"), ("c", "u1")]))
-    box["x"], box["y"] = np.round(mid[:, 0] * 10), np.round(-mid[:, 1] * 10)
-    box["w"] = np.clip(np.round(np.hypot(*e1.T) * 10), 10, 65535)
-    box["l"] = np.clip(np.round(np.hypot(*e2.T) * 10), 10, 65535)
-    # Angle of the w side, anticlockwise from east, in 1/256 of a half turn.
-    box["a"] = np.round((np.arctan2(-e1[:, 1], e1[:, 0]) % math.pi) / math.pi * 256).astype(int) % 256
-    box["h"] = np.clip([round(recs[i][2]) for i in order], 2, 255)
-    box["c"] = [recs[i][0] for i in order]
+    box = boxes(polys[order], [recs[i][2] for i in order], [recs[i][0] for i in order])
     counts = pack_boxes(box, away[order], OUT)
 
     far = []
@@ -245,14 +235,33 @@ def main():
     print(f"{len(box)} buildings, {len(index)} tiles, {len(far)} streets, {len(chains)} traffic roads")
 
 
+def boxes(polys, high, kinds):
+    c4 = shapely.get_coordinates(shapely.oriented_envelope(polys)).reshape(-1, 5, 2)
+    e1, e2 = c4[:, 1] - c4[:, 0], c4[:, 2] - c4[:, 1]
+    mid = (c4[:, 0] + c4[:, 2]) / 2
+    box = np.zeros(len(polys), np.dtype([("x", "<i4"), ("y", "<i4"), ("w", "<u2"), ("l", "<u2"), ("a", "u1"), ("h", "u1"), ("c", "u1")]))
+    box["x"], box["y"] = np.round(mid[:, 0] * 10), np.round(-mid[:, 1] * 10)
+    box["w"] = np.clip(np.round(np.hypot(*e1.T) * 10), 10, 65535)
+    box["l"] = np.clip(np.round(np.hypot(*e2.T) * 10), 10, 65535)
+    # Angle of the w side, anticlockwise from east, in 1/256 of a half turn.
+    box["a"] = np.round((np.arctan2(-e1[:, 1], e1[:, 0]) % math.pi) / math.pi * 256).astype(int) % 256
+    box["h"] = np.clip([round(h) for h in high], 2, 255)
+    box["c"] = kinds
+    return box
+
+
+def columns(box):
+    """Sorted by place and stored column by column."""
+    box = box[np.lexsort((box["y"], box["x"] // 2000))]
+    return np.frombuffer(box.tobytes(), "u1").reshape(-1, box.itemsize).T.tobytes()
+
+
 def pack_boxes(box, away, out):
     """One file per band of distance from the lines, each sorted by place."""
     counts, a = {}, 0
     for m in (250, 500, 1000):
         b = int(np.searchsorted(away, m, "right"))
-        band = box[a:b]
-        band = band[np.lexsort((band["y"], band["x"] // 2000))]
-        gz(out / f"city-{m}.bin", np.frombuffer(band.tobytes(), "u1").reshape(-1, box.itemsize).T.tobytes())
+        gz(out / f"city-{m}.bin", columns(box[a:b]))
         counts[str(m)] = b - a
         a = b
     return counts

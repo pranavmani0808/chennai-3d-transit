@@ -1,3 +1,4 @@
+import { endsLine, isFuture, stationsOf, type FutureShow } from "../sim/future.ts";
 import type { Line, Network, Station } from "../sim/network.ts";
 import type { LineTimetable, TrainState } from "../sim/timetable.ts";
 import { height, spot, width } from "./page.ts";
@@ -34,6 +35,33 @@ export function drawNetwork(c: CanvasRenderingContext2D, net: Network, tables: L
   }
 }
 
+/** The Phase 2 lines: dashed until the slider reaches their opening. */
+function drawFuture(c: CanvasRenderingContext2D, { data, at: year }: FutureShow, at: At, size: number): void {
+  for (const s of data.sections) {
+    const open = s.opens <= year;
+    c.strokeStyle = s.line.colour;
+    c.lineWidth = (open ? 3 : 2) * size;
+    c.setLineDash(open ? [] : [5 * size, 5 * size]);
+    c.beginPath();
+    for (let d = s.a; ; d = Math.min(s.b, d + 100)) {
+      const { x, z } = s.line.alignment.point(d);
+      c.lineTo(...at(x, z));
+      if (d >= s.b) break;
+    }
+    c.stroke();
+  }
+  c.setLineDash([]);
+  c.lineWidth = size;
+  for (const s of stationsOf(data)) {
+    c.fillStyle = data.info.get(s.id)!.opens <= year ? "#eef2f6" : "#1b222b";
+    c.strokeStyle = s.line.colour;
+    c.beginPath();
+    c.arc(...at(s.x, s.z), 1.9 * size, 0, 7);
+    c.fill();
+    c.stroke();
+  }
+}
+
 const paths = new WeakMap<Line, [number, number][]>();
 function path(l: Line): [number, number][] {
   let p = paths.get(l);
@@ -60,6 +88,7 @@ export class SimpleMap {
   lift = 0;
   private readonly net: Network;
   private readonly tables: LineTimetable[];
+  private future: FutureShow | null = null;
   private water: Path2D | null = null;
   private x = 0;
   private z = 0;
@@ -114,7 +143,23 @@ export class SimpleMap {
         for (let i = 0; i < r.length; i += 2) p[i ? "lineTo" : "moveTo"](r[i], r[i + 1]);
         p.closePath();
       }
+    // The sea stops at the edge of the map data; carry it on.
+    const sea = Math.max(...polys.flatMap(([o]) => o.filter((_, i) => !(i % 2))));
+    p.rect(sea, -2e5, 4e5, 4e5);
     this.water = p;
+  }
+
+  setFuture(show: FutureShow | null): void {
+    const was = this.future;
+    this.future = show;
+    this.wait = 0;
+    // Make room for the longer lines, then go back.
+    if (!was !== !show) this.wholeCity();
+  }
+
+  /** Every station on show. */
+  private stations(): Station[] {
+    return [...this.net.lines.flatMap((l) => l.stations), ...(this.future ? stationsOf(this.future.data) : [])];
   }
 
   private zoom(by: number, sx: number, sy: number): void {
@@ -129,9 +174,9 @@ export class SimpleMap {
   private middle = () => height() / 2 - this.lift;
 
   private fit() {
-    const all = this.net.lines.flatMap((l) => l.stations);
+    const all = this.stations();
     const [x0, x1, z0, z1] = [Math.min(...all.map((s) => s.x)), Math.max(...all.map((s) => s.x)), Math.min(...all.map((s) => s.z)), Math.max(...all.map((s) => s.z))];
-    return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, k: Math.min((width() - 50) / (x1 - x0), (height() - 260) / (z1 - z0)) };
+    return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, k: Math.min((width() - 50) / (x1 - x0), (height() - (this.lift ? 2 * this.lift + 190 : 260)) / (z1 - z0)) };
   }
 
   wholeCity(): void {
@@ -160,7 +205,7 @@ export class SimpleMap {
       const d = Math.hypot(px - sx, py - sy) - bias;
       if (d < near) [near, hit] = [d, h];
     };
-    for (const l of this.net.lines) for (const s of l.stations) look(s.x, s.z, { station: s.id });
+    for (const s of this.stations()) look(s.x, s.z, { station: s.id });
     // Close up, a train is easier to hit than the station it stands at.
     if (this.k > 0.03) for (const t of this.tables.flatMap((x) => x.trains)) if (t.running) look(t.line.alignment.point(t.d).x, t.line.alignment.point(t.d).z, { train: t }, 4);
     return hit;
@@ -206,6 +251,7 @@ export class SimpleMap {
       c.fill(this.water, "evenodd");
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    if (this.future) drawFuture(c, this.future, this.at, this.k > 0.05 ? 1.8 : 1.35);
     drawNetwork(c, this.net, this.tables, this.at, this.k > 0.05 ? 1.8 : 1.35, picked);
     if (labels) this.names(c, w, h);
   }
@@ -214,9 +260,12 @@ export class SimpleMap {
     c.font = "600 13px system-ui, sans-serif";
     c.textBaseline = "middle";
     const taken: [number, number, number][] = [];
-    const major = (s: Station) => this.net.byId.get(s.id)!.length > 1 || s.index === 0 || s === s.line.stations[s.line.stations.length - 1];
-    const all = [...this.net.byId.values()].map(([s]) => s).sort((a, b) => Number(major(b)) - Number(major(a)));
+    const major = (s: Station) => (this.net.byId.get(s.id)?.length ?? 1) > 1 || endsLine(s);
+    const all = this.stations().sort((a, b) => Number(major(b)) - Number(major(a)));
+    const named = new Set<string>();
     for (const s of all) {
+      if (named.has(s.name)) continue;
+      named.add(s.name);
       if (this.k < 0.02 && !major(s)) continue;
       const [x, y] = this.at(s.x, s.z);
       const wide = c.measureText(s.name).width;
@@ -226,7 +275,7 @@ export class SimpleMap {
       c.lineWidth = 4;
       c.strokeStyle = "#0c1118";
       c.strokeText(s.name, left, y);
-      c.fillStyle = s.stop ? "#eef2f6" : "#9aa5b1";
+      c.fillStyle = s.stop && !isFuture(s.id) ? "#eef2f6" : "#b3bdc7";
       c.fillText(s.name, left, y);
     }
   }

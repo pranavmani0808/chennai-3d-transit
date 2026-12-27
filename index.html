@@ -43,6 +43,7 @@
       <button type="button" class="primary" data-tab="ticket" id="fare-open">Ticket fare</button>
       <button type="button" data-tab="next" id="next-open">Next trains</button>
       <button type="button" data-tab="track" id="track-open">Track a train</button>
+      <button type="button" data-tab="future" id="future-open">Future metro</button>
       <button type="button" data-tab="view" id="filters">Filters</button>
     </div>
 
@@ -70,6 +71,16 @@
       <header><h2 id="track-h">Track a train</h2><button type="button" class="close" id="track-close" aria-label="Close">✕</button></header>
       <label>Which way? <select id="track-way"></select></label>
       <div id="track-list"></div>
+    </section>
+
+    <section id="future" class="glass panel" aria-labelledby="future-h">
+      <header><h2 id="future-h">Future metro</h2><button type="button" class="close" id="future-close" aria-label="Close">✕</button></header>
+      <div id="future-at" aria-live="polite" hidden></div>
+      <label for="year">Show the metro in <output id="future-when" for="year">Today</output></label>
+      <input type="range" id="year" min="0" max="4" step="1" value="0" disabled />
+      <p id="future-sum" aria-live="polite">Loading…</p>
+      <ul id="future-list"></ul>
+      <p class="note">Phase 2 is still being built. Every date is a reported target and can change. These lines are not in the fares, train times or train count. <span id="future-checked"></span> Newspaper dates were read in <a href="https://mypropertypoint.com/blog/chennai-metro-phase-2-opening-date-corridor-3-4-5-status-2026" target="_blank" rel="noopener">this summary</a>; CMRL says <a href="https://chennaimetrorail.org/project-status/" target="_blank" rel="noopener">the end of 2028</a>. Station lists: Wikipedia.</p>
     </section>
 
     <section id="map" class="glass panel" aria-labelledby="map-h">
@@ -115,7 +126,7 @@
     </dialog>
 
     <nav id="tabs" class="glass" aria-label="Panels">
-      <button type="button" data-tab="ticket">Ticket fare</button><button type="button" data-tab="next">Next trains</button><button type="button" data-tab="track">Track train</button><button type="button" data-tab="map">Live map</button>
+      <button type="button" data-tab="ticket">Ticket fare</button><button type="button" data-tab="next">Next trains</button><button type="button" data-tab="track">Track train</button><button type="button" data-tab="map">Live map</button><button type="button" data-tab="future">Future metro</button>
     </nav>
 
     <footer id="credits">

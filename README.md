@@ -34,6 +34,8 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 - `src/render/`: Three.js scene. `env.ts` holds the quality levels.
 - `src/ui/`: panels and labels. `map.ts` is the simple map, which opens first and needs no 3D.
 - `src/main.ts` starts the panels and the simple map; `src/scene.ts` holds the 3D city and loads after them.
+- `src/sim/future.ts`, `src/render/future.ts`: the Phase 2 lines behind "Future metro", kept apart from the open network and loaded only when opened.
+  `pipeline/build_future.py` and `build_future_city.py` make their data from `data-cache/phase2` and `data-cache/south`; the opening dates and their sources are at the top of the first.
 - `src/vendor/cm3d/`: train and station models from chennai-metro-3d.
 
 `npm run data` reads the chennai-metro-3d clone in the parent folder; set `CM3D_DIR` if it is elsewhere.

@@ -1102,6 +1102,57 @@ groups.simple = async () => {
 };
 const PAGE_NO_GL = () => open("t=12:00", PHONE, (page) => page.addInitScript(() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : real.call(this, kind, ...a); }; }));
 
+groups.future = async () => {
+  for (const [kind, base, view] of [["laptop", DESK, ""], ["phone", PHONE, ""], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, ""], ["small phone, simple map", { ...PHONE, viewport: { width: 320, height: 568 } }, "&view=simple"]]) {
+    await check(`future metro, ${kind}: slide through the dates, then back to today's trains`, async () => {
+      const page = await open(`t=12:00${view}`, base);
+      const slug = kind.replace(/\W+/g, "-");
+      const wants = [];
+      page.on("request", (r) => wants.push(r.url()));
+      const before = await text(page, "#count");
+      await page.click('button[data-tab="future"]:visible');
+      await until(page, () => !document.querySelector("#year").disabled);
+      assert.match(await text(page, "#future"), /Today[\s\S]*Not open yet[\s\S]*Every date is a reported target/);
+      await page.waitForTimeout(3500);
+      await layout(page);
+      const slider = page.locator("#year");
+      const seen = [];
+      for (let i = 1; i <= 4; i++) {
+        await slider.focus(); await page.keyboard.press("ArrowRight");
+        assert.match(await text(page, "#future-when"), /\(expected\)$/);
+        seen.push(Number((await text(page, "#future-sum")).match(/^(\d+) new stations/)[1]));
+      }
+      assert.deepEqual(seen, [...seen].sort((a, b) => a - b));
+      assert.equal(seen[3], 89);
+      await page.waitForTimeout(2600);
+      await layout(page);
+      await shot(page, `future-${slug}`);
+      // Never part of today's metro.
+      assert.equal(await text(page, "#count"), before);
+      assert.equal(await page.locator("#from option", { hasText: "Siruseri" }).count(), 0);
+      await page.evaluate(() => window.__metro.tap("purple:siruseri-sipcot-ii"));
+      assert.match(await text(page, "#future-at"), /Siruseri SIPCOT II[\s\S]*Not open yet[\s\S]*approximate/);
+      await shot(page, `future-${slug}-station`);
+      await page.click("#future-close");
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator("#labels div:visible", { hasText: "Siruseri" }).count(), 0);
+      assert.equal(wants.some((u) => /city-future/.test(u)), !view);
+      await page.click('button[data-tab="next"]:visible');
+      await page.selectOption("#next-at", "guindy");
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator("#next .next ol li").count(), 10);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("future metro: nothing extra downloads until it is opened", async () => {
+    const page = await open("t=12:00", PHONE, (p) => { p.wants = []; p.on("request", (r) => p.wants.push(r.url())); });
+    await page.waitForTimeout(500);
+    assert.deepEqual(page.wants.filter((u) => /future/.test(u)), []);
+    await page.close();
+  });
+};
+
 const only = process.argv[2];
 await Promise.all(Object.entries(groups).filter(([n]) => !only || n === only).map(([n, g]) => g().catch((e) => { failed++; console.log(`FAIL  ${n} stopped: ${e.message.slice(0, 400)}`); })));
 await browser.close();

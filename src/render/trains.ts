@@ -286,7 +286,7 @@ function outline(): BufferGeometry {
   return mergeGeometries(parts)!;
 }
 
-function disc() {
+export function disc() {
   const t = makeRadialTexture();
   const c = t.image as HTMLCanvasElement;
   const ctx = c.getContext("2d")!;
