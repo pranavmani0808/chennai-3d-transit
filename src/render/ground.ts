@@ -48,9 +48,12 @@ export class Ground {
     this.streets.roughness = 0.95 - env.rain * 0.55;
     this.streets.color.setScalar(1 - env.rain * 0.3);
     this.base.color.set("#c6cbc6").multiplyScalar(1 - env.rain * 0.25);
+    // From high up, ripples too small to see scatter the glint of the moon and sun.
+    this.water.roughness = Math.min(0.75, 0.25 + env.altitude / 4000);
+    this.water.color.set("#4f8296").multiplyScalar(1 - env.night * 0.55);
     // From above at night the streets glow with their lamps.
     this.streets.emissive.set("#ff9a45");
-    this.streets.emissiveIntensity = env.night * Math.min(0.5, 0.03 + env.altitude / 9000);
+    this.streets.emissiveIntensity = env.night * Math.min(0.5, Math.max(0, env.altitude - 600) / 9000);
   }
 }
 

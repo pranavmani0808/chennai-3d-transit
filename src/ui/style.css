@@ -129,7 +129,9 @@ dd { margin: 0; align-self: end; font-weight: 600; font-variant-numeric: tabular
   #ticket, #map, #view, #card { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(112px + env(safe-area-inset-bottom)); max-height: min(56vh, calc(100% - 200px)); overflow: auto; }
   [data-tab="ticket"] #ticket, [data-tab="map"] #map { display: block; }
   [data-tab="view"] #view { display: grid; }
+  .set { gap: 5px; }
   .set button, .inline select { min-height: 44px; }
+  .set button { flex: 1 0 auto; padding: 0 6px; font-size: 13px; }
   #mini { max-height: 40vh; }
   #closed { top: 84px; left: var(--gap); right: var(--gap); transform: none; max-width: 480px; flex-wrap: nowrap; padding: 10px 12px; }
   #credits { font-size: 11px; line-height: 1.3; }

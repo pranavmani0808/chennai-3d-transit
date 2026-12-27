@@ -9,6 +9,9 @@ export class Labels {
   private readonly items: { el: HTMLElement; s: Station; at: Vector3; major: boolean; w: number }[] = [];
   private readonly tag = document.createElement("div");
   private readonly p = new Vector3();
+  private readonly panels = document.querySelectorAll<HTMLElement>(".glass");
+  private covered: [number, number, number, number][] = [];
+  private age = 99;
 
   constructor(net: Network) {
     const root = document.querySelector("#labels")!;
@@ -29,16 +32,33 @@ export class Labels {
     root.append(this.tag);
   }
 
+  /** The station whose name is at this point of the screen. */
+  under(x: number, y: number): string | null {
+    const hit = this.items.find(({ el }) => {
+      if (el.hidden) return false;
+      const r = el.getBoundingClientRect();
+      return x > r.left - 4 && x < r.right + 4 && y > r.top - 6 && y < r.bottom + 6;
+    });
+    return hit?.s.id ?? null;
+  }
+
   update(env: Env, camera: PerspectiveCamera, w: number, h: number, train: TrainView | null): void {
-    const taken: [number, number, number][] = [];
+    // Names never sit under a panel. Measuring is slow, so only now and then.
+    if (++this.age > 20) {
+      this.age = 0;
+      this.covered = [...this.panels].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.x, r.y, r.width, r.height]);
+    }
+    const taken = this.covered.slice();
     const place = (el: HTMLElement, at: Vector3, width: number, limit: number) => {
       this.p.copy(at).project(camera);
-      const x = Math.round(((this.p.x + 1) / 2) * w - width / 2);
+      let x = Math.round(((this.p.x + 1) / 2) * w - width / 2);
       const y = Math.round(((1 - this.p.y) / 2) * h - 24);
-      const show = this.p.z < 1 && x > -width && x < w && y > -20 && y < h && camera.position.distanceTo(at) < limit && !taken.some(([a, b, c]) => Math.abs(y - b) < 24 && x < a + c + 6 && a < x + width + 6);
+      let show = this.p.z < 1 && x > -width && x < w && y > -20 && y < h && camera.position.distanceTo(at) < limit;
+      x = Math.max(4, Math.min(w - width - 4, x));
+      show &&= !taken.some(([a, b, c, d]) => y < b + d && b < y + 24 && x < a + c + 6 && a < x + width + 6);
       el.hidden = !show;
       if (!show) return;
-      taken.push([x, y, width]);
+      taken.push([x, y, width, 24]);
       el.style.transform = `translate(${x}px, ${y}px)`;
     };
     if (train?.state.running) {

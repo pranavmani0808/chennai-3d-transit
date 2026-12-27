@@ -8,7 +8,7 @@ const FACING = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI 
 
 /** The camera: free over the map, orbiting a followed train, or in its cab. */
 export class View {
-  readonly camera = new PerspectiveCamera(45, 1, 1, 60_000);
+  readonly camera = new PerspectiveCamera(45, 1, 1, 150_000);
   mode: Mode = "free";
   train: TrainView | null = null;
   /** Called when the view jumps instead of moving. */
@@ -24,7 +24,7 @@ export class View {
     c.dampingFactor = 0.09;
     c.maxPolarAngle = 1.5;
     c.minDistance = 12;
-    c.maxDistance = 48_000;
+    c.maxDistance = 62_000;
     c.zoomToCursor = true;
     c.addEventListener("start", () => (this.flight = null));
     this.controls = c;
@@ -42,7 +42,7 @@ export class View {
   /** The whole network, clear of the panels on wide screens. */
   wholeCity(): void {
     const tall = this.camera.aspect < 0.9;
-    this.flyTo(tall ? -5200 : -5600, 0, tall ? 4200 : 3000, tall ? 41_000 : 25_000, tall ? 0.6 : 0.86, tall ? -0.12 : -0.35);
+    this.flyTo(tall ? -900 : -7600, 0, tall ? 400 : 3200, tall ? 56_000 : 26_500, tall ? 0.5 : 0.86, tall ? 0 : -0.35);
   }
 
   /** Go straight to the end of the current flight. */

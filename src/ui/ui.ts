@@ -137,6 +137,7 @@ export class Ui {
 
   private openTab(tab: string) {
     document.body.dataset.tab = tab;
+    this.sinceText = 1; // draw the map at once
     document.querySelectorAll<HTMLElement>("#tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
     if (tab !== "none") this.card.hidden = true;
   }

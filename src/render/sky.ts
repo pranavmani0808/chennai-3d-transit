@@ -169,7 +169,7 @@ export class Sky {
     // Sun up at 6, overhead (tilted south) at 12, down at 18.
     const arc = ((hour - 6) / 12) * Math.PI;
     const height = Math.sin(arc);
-    const night = 1 - MathUtils.smoothstep(height, -0.14, 0.16);
+    const night = 1 - MathUtils.smoothstep(height, -0.24, 0.12);
     const low = Math.max(0, 1 - Math.abs(height - 0.06) / 0.3) * (1 - night * 0.6);
     const ease = 1 - Math.exp(-dt * 2.5);
     env.rain += ((raining ? 1 : 0) - env.rain) * ease;

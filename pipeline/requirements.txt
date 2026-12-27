@@ -1,3 +1,4 @@
+# Light bake only: bpy
 pyarrow
 shapely
 numpy

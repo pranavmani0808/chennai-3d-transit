@@ -10,8 +10,9 @@ const VIEWS = {
   "koyambedu-noon": "at=koyambedu&t=12:00", "koyambedu-night": "at=koyambedu&t=21:00",
   "city-noon": "t=12:00", "city-night": "t=21:00",
   "rain-vadapalani": "at=vadapalani&t=18:20&rain",
+  "rain-noon": "at=vadapalani&t=12:00&rain",
   "phone-city": "t=12:00&q=low", "phone-ticket": "t=12:00&q=low", "phone-train": "t=12:03&q=low",
-  "follow-train": "t=12:03", "cab-elevated": "t=12:03", "cab-tunnel": "t=12:03",
+  "follow-train": "t=12:03", "follow-night": "t=21:03", "cab-elevated": "t=12:03", "cab-tunnel": "t=12:03",
 };
 // Separate groups can run side by side: each takes its own port.
 const only = process.argv[2] ?? "";
@@ -31,7 +32,7 @@ try {
     await page.waitForFunction(() => window.__metro?.stats.ready, null, { timeout: 40_000 }).catch(() => errors.push("never became ready"));
     await page.waitForTimeout(1500);
     // Pick a train that is moving, above or below ground.
-    if (/train|cab/.test(name))
+    if (/train|cab|follow/.test(name))
       await page.evaluate(
         ([cab, below]) => {
           const { trains, select, view } = window.__metro;

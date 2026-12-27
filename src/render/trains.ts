@@ -2,9 +2,10 @@ import { AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, Color, 
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { TRAIN } from "../vendor/cm3d/three/layout.ts";
 import { makeRadialTexture } from "../vendor/cm3d/three/textures.ts";
-import { BOGIE_OFFSET, buildCar, NOSE_TIP, type CarGeometry } from "../vendor/cm3d/three/trainModel.ts";
+import { BOGIE_OFFSET, buildCar, NOSE_TIP, type CarGeometry, type CarKind } from "../vendor/cm3d/three/trainModel.ts";
 import { Spring } from "../sim/suspension.ts";
 import { CROSSOVER, type Direction, type LineTimetable, type TrainState } from "../sim/timetable.ts";
+import { forBake, type Baked } from "./baked.ts";
 import type { Env } from "./env.ts";
 import { TRACK_CENTRES } from "./track.ts";
 
@@ -56,6 +57,13 @@ function pantograph(): BufferGeometry {
   );
 }
 
+/** Everything solid on a coach as one painted geometry. */
+export function coach(kind: CarKind, g = buildCar(kind)): BufferGeometry {
+  const wheels = g.wheelPositions.map(([x, y, z]) => painted(g.wheel.clone().translate(x, y, z), "#4a4f55"));
+  const inside = (["steel", "seats", "floor", "ceiling"] as const).map((k) => painted(g[k], PART_COLOUR[k]));
+  return forBake(mergeGeometries([painted(g.body), ...(g.nose ? [painted(g.nose)] : []), painted(g.dark, PART_COLOUR.dark), painted(g.under, PART_COLOUR.under), ...wheels, ...(kind === "TC" ? [pantograph()] : []), ...inside])!, 3);
+}
+
 export class Trains {
   readonly group = new Group();
   readonly views: Body[];
@@ -78,7 +86,7 @@ export class Trains {
   private readonly front = { x: 0, z: 0 };
   private readonly rear = { x: 0, z: 0 };
 
-  constructor(tables: LineTimetable[]) {
+  constructor(tables: LineTimetable[], baked: Baked) {
     this.views = tables.flatMap((t) => t.trains).map((state) => ({
       state, centre: new Vector3(), cab: new Vector3(), cabTurn: new Quaternion(), rail: 0, yawWas: NaN,
       roll: new Spring(), pitch: new Spring(38, 5.5, 0.02), cars: Array.from({ length: CARS }, () => new Matrix4()),
@@ -99,10 +107,7 @@ export class Trains {
     const leaf = new MeshStandardMaterial({ vertexColors: true, metalness: 0.3, roughness: 0.32 });
     for (const kind of ["DMC", "TC"] as const) {
       const g = buildCar(kind);
-      const wheels = g.wheelPositions.map(([x, y, z]) => g.wheel.clone().translate(x, y, z));
-      const shell = [painted(g.body), ...(g.nose ? [painted(g.nose)] : []), painted(g.dark, PART_COLOUR.dark), painted(g.under, PART_COLOUR.under), ...wheels.map((w) => painted(w, "#4a4f55")), ...(kind === "TC" ? [pantograph()] : [])];
-      const inside = (["steel", "seats", "floor", "ceiling"] as const).map((k) => painted(g[k], PART_COLOUR[k]));
-      this.solid.push(mesh(mergeGeometries([...shell, ...inside])!, this.bodyMat, max, true));
+      this.solid.push(mesh(baked.shade(`${kind}.coach`, coach(kind, g)), this.bodyMat, max, true));
       // From afar: the painted shell with closed sides instead of see-through windows.
       const sides = painted(new BoxGeometry(TRAIN.carLength - 2.4, 1.1, TRAIN.width - 0.06).translate(kind === "DMC" ? -0.8 : 0, 2.3, 0), "#1b2530");
       const plain = painted(new BoxGeometry(TRAIN.carLength - 1.4, 2.7, TRAIN.width).translate(kind === "DMC" ? -0.7 : 0, 2.45, 0), "#aab0b6");
@@ -181,7 +186,8 @@ export class Trains {
           mesh.setMatrixAt(doors[kind]++, this.m.multiplyMatrices(c, this.local.compose(this.v, this.q, this.one)));
         }
       });
-      if (near) this.beams.setMatrixAt(beams++, b.cars[0]);
+      // From inside the cab the beam would only be a haze over the view.
+      if (near && b.cab.distanceToSquared(eye) > 4) this.beams.setMatrixAt(beams++, b.cars[0]);
     }
     for (const k of [0, 1]) {
       flush(this.solid[k], solid[k]);

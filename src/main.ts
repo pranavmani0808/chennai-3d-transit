@@ -3,6 +3,7 @@ import { chennaiNow, SimClock } from "./sim/clock.ts";
 import { buildNetwork, type MetroJson } from "./sim/network.ts";
 import { LineTimetable, type TrainState } from "./sim/timetable.ts";
 import { TrafficSim, type RoadJson } from "./sim/traffic.ts";
+import { Baked } from "./render/baked.ts";
 import { City } from "./render/city.ts";
 import { createEnv, QUALITY, type Quality } from "./render/env.ts";
 import { Ground } from "./render/ground.ts";
@@ -38,7 +39,7 @@ async function start() {
   renderer.info.autoReset = false;
 
   const get = <T>(name: string) => fetch(`${BASE}${name}`).then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(`${name}: HTTP ${r.status}`))));
-  const [metro, roads] = await Promise.all([get<MetroJson>("metro.json"), get<RoadJson[]>("traffic.json")]);
+  const [metro, roads, baked] = await Promise.all([get<MetroJson>("metro.json"), get<RoadJson[]>("traffic.json"), Baked.load(BASE)]);
   progress(0.25);
   const net = buildNetwork(metro);
   const tables = net.lines.map((l) => new LineTimetable(l));
@@ -51,8 +52,8 @@ async function start() {
   const city = new City(BASE, env);
   wet.apply(city.street, false);
   const track = new Track(net);
-  const stations = new Stations(net);
-  const trains = new Trains(tables);
+  const stations = new Stations(net, baked);
+  const trains = new Trains(tables, baked);
   const vehicles = new Vehicles(new TrafficSim(roads), QUALITY.high.vehicles);
   const lamps = new Lamps(net);
   const rain = new Rain(env, QUALITY.high.rain);
@@ -113,11 +114,13 @@ async function start() {
   }, quality);
   setQuality(quality);
 
-  // A tap, not a drag, picks the nearest train, then the nearest station.
+  // A tap, not a drag, picks a station by its name, else the nearest train, else the nearest station.
   let down = { x: 0, y: 0, t: 0 };
   canvas.addEventListener("pointerdown", (e) => (down = { x: e.clientX, y: e.clientY, t: e.timeStamp }));
   canvas.addEventListener("pointerup", (e) => {
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7 || e.timeStamp - down.t > 500) return;
+    const named = labels.under(e.clientX, e.clientY);
+    if (named) return select({ station: named });
     const p = new Vector3();
     const away = (at: Vector3) => {
       p.copy(at).project(view.camera);
@@ -154,7 +157,7 @@ async function start() {
   }
   if (query.has("paused")) clock.setPaused(true);
   if (query.has("light")) light = Number(query.get("light"));
-  if (query.has("rain")) raining = true;
+  if (query.has("rain")) document.querySelector<HTMLElement>("#rain")!.click();
   const at = query.get("at");
   view.resize(innerWidth / innerHeight);
   if (at && net.byId.has(at)) flyToStation(at);

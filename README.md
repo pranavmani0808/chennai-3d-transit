@@ -1,0 +1,45 @@
+# Chennai Metro 3D
+
+The Blue, Green and Yellow lines of Chennai Metro running through a 3D city made from open map data.
+See how many trains are running, tap one to see where it is going and how long it will take, and look up
+a ticket price and where to change lines.
+
+Train positions and times are **estimates from a modelled timetable**, not live tracking.
+
+## Run it
+
+    npm install
+    npm run dev        # http://localhost:5199
+    npm run build      # static site in dist/
+
+Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for frame rate and draw calls.
+
+## Check it
+
+    npm test           # timetable, fares, map alignment, traffic
+    npm run build && npm run test:ui && npm run shots && npm run perf
+
+## How it fits together
+
+- `config/geo.json`: the one map projection, shared by Python and TypeScript. x is east, y is up, z is south, in metres.
+- `pipeline/`: Python that turns OpenStreetMap and Overture data into the small files in `public/data/` (`npm run data`).
+- `pipeline/bake_*`: exports the coaches and stations and bakes their soft shading in Blender (`npm run bake`).
+  Run it again after changing either model; it needs `pip install bpy`.
+- `src/sim/`: timetable, fares, clock, suspension and road traffic. No graphics, and everything about trains follows from the clock.
+- `src/render/`: Three.js scene. `env.ts` holds the quality levels.
+- `src/ui/`: panels and labels.
+- `src/vendor/cm3d/`: train and station models from chennai-metro-3d.
+
+`npm run data` reads the chennai-metro-3d clone in the parent folder; set `CM3D_DIR` if it is elsewhere.
+
+## What is modelled, not measured
+
+- Trains reach 80 km/h and stop for 30 s. Blue and Green run every 6 minutes and Yellow every 8, from about 5 AM to 11 PM.
+  The number of trains follows from that.
+- Fares use the distance bands reported for the February 2021 revision, along track distance. They are not from an official fare table.
+
+## Credits
+
+- Map data © OpenStreetMap contributors and Overture Maps Foundation, ODbL.
+- Train and station models: [chennai-metro-3d](https://github.com/madesh-ops/chennai-metro-3d) by madesh-ops and contributors, MIT.
+- Noto Sans Tamil, SIL Open Font License.
