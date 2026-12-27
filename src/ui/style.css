@@ -19,6 +19,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 /* Fingers scroll the panels but do not magnify the page. */
+body { transform-origin: 0 0; }
 html, body { height: 100%; margin: 0; overflow: hidden; touch-action: pan-x pan-y; overscroll-behavior: none; background: #0c1118; }
 h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
 ul, ol { list-style: none; }

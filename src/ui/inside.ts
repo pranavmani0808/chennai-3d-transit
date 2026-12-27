@@ -1,6 +1,7 @@
 import type { Station } from "../sim/network.ts";
 import { platformOf, terminus } from "../sim/platforms.ts";
 import type { LineTimetable } from "../sim/timetable.ts";
+import { height, width } from "./page.ts";
 
 /** Coaches in a train, and the length of one as run in the simulation (m). */
 const COACHES = 4;
@@ -43,7 +44,7 @@ export class Inside {
   }
 
   draw(here: Station[], room: Room, short: (name: string) => string, escape: (s: string) => string): void {
-    const [W, H] = [innerWidth, innerHeight];
+    const [W, H] = [width(), height()];
     const w = Math.min(room.w - 16, 920);
     const x0 = room.x + (room.w - w) / 2;
     const below = here.filter((s) => s.underground && s.stop).sort((a, b) => b.rail - a.rail);
@@ -130,7 +131,7 @@ export class Inside {
   move(tables: LineTimetable[]): void {
     this.rows.forEach(({ s, dir, y }, i) => {
       const layer = this.svg.querySelector(`.trains[data-row="${i}"]`)!;
-      const reach = innerWidth / this.k;
+      const reach = width() / this.k;
       const near = tables.find((t) => t.line === s.line)!.trains.filter((t) => t.running && t.dir === dir && Math.abs(t.d - s.d) < reach);
       while (layer.children.length > near.length) layer.lastElementChild!.remove();
       while (layer.children.length < near.length) layer.insertAdjacentHTML("beforeend", trainSvg(this.k * COACH, this.high, s.line.colour));

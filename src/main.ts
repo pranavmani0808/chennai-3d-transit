@@ -19,6 +19,7 @@ import { View } from "./render/view.ts";
 import { Rain } from "./render/weather.ts";
 import { MIRROR_LAYER, Wet } from "./render/wet.ts";
 import { Labels } from "./ui/labels.ts";
+import { height, keepWhole, spot, width } from "./ui/page.ts";
 import { Ui, type Light, type Picked } from "./ui/ui.ts";
 
 const BASE = `${import.meta.env.BASE_URL}data/`;
@@ -129,15 +130,16 @@ async function start() {
 
   // A tap, not a drag, picks a station by its name, else the nearest train, else the nearest station.
   let down = { x: 0, y: 0, t: 0 };
-  canvas.addEventListener("pointerdown", (e) => (down = { x: e.clientX, y: e.clientY, t: e.timeStamp }));
+  canvas.addEventListener("pointerdown", (e) => (down = { ...spot(e), t: e.timeStamp }));
   canvas.addEventListener("pointerup", (e) => {
-    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7 || e.timeStamp - down.t > 500) return;
-    const named = labels.under(e.clientX, e.clientY);
+    const { x, y } = spot(e);
+    if (Math.hypot(x - down.x, y - down.y) > 7 || e.timeStamp - down.t > 500) return;
+    const named = labels.under(x, y);
     if (named) return select({ station: named });
     const p = new Vector3();
     const away = (at: Vector3) => {
       p.copy(at).project(view.camera);
-      return p.z > 1 ? Infinity : Math.hypot(((p.x + 1) / 2) * innerWidth - e.clientX, ((1 - p.y) / 2) * innerHeight - e.clientY);
+      return p.z > 1 ? Infinity : Math.hypot(((p.x + 1) / 2) * width() - x, ((1 - p.y) / 2) * height() - y);
     };
     // Close up a train is long: test each coach.
     const reach = e.pointerType === "touch" ? 34 : 22;
@@ -146,7 +148,7 @@ async function start() {
     for (const v of trains.views) {
       if (!v.state.running) continue;
       const near = v.centre.distanceTo(view.camera.position);
-      const size = Math.min(160, (12 / near) * innerHeight);
+      const size = Math.min(160, (12 / near) * height());
       for (const c of [v.centre, ...v.cars.map((m) => new Vector3().setFromMatrixPosition(m))]) {
         const d = away(c) - size;
         if (d < best) [best, hit] = [d, { train: v.state }];
@@ -161,6 +163,7 @@ async function start() {
     if (hit) select(hit);
   });
   addEventListener("resize", () => (resized = true));
+  keepWhole(() => (resized = true));
 
   // Links such as ?t=12:00&at=alandur&light=22 open a set view; the screenshot checks use them too.
   const t = query.get("t")?.match(/^(\d{1,2}):(\d{2})$/);
@@ -172,7 +175,7 @@ async function start() {
   if (query.has("light")) light = Number(query.get("light"));
   if (query.has("rain")) document.querySelector<HTMLElement>("#rain")!.click();
   const at = query.get("at");
-  view.resize(innerWidth / innerHeight);
+  view.resize(width() / height());
   if (at && net.byId.has(at)) flyToStation(at);
   else view.wholeCity();
   view.arrive();
@@ -205,9 +208,9 @@ async function start() {
     if (resized) {
       resized = false;
       renderer.setPixelRatio(ratio);
-      renderer.setSize(innerWidth, innerHeight, false);
-      post.resize(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio));
-      view.resize(innerWidth / innerHeight);
+      renderer.setSize(width(), height(), false);
+      post.resize(Math.round(width() * ratio), Math.round(height() * ratio));
+      view.resize(width() / height());
     }
     if (!indoors) view.update(dt, env);
     const hour = light === "clock" ? clock.time / 3600 : light;
@@ -234,7 +237,7 @@ async function start() {
       else if (view.train) post.sharp.set(view.train.centre.x, view.train.centre.y, view.train.centre.z, 52);
       if (level.bloom) post.render(real, env);
       else renderer.render(scene, view.camera);
-      labels.update(env, view.camera, innerWidth, innerHeight, picked && "train" in picked ? viewOf(picked.train) : null);
+      labels.update(env, view.camera, width(), height(), picked && "train" in picked ? viewOf(picked.train) : null);
     }
     ui.update(dt);
 

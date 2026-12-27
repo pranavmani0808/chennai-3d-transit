@@ -11,6 +11,7 @@ import type { Station } from "../sim/network.ts";
 import { Crowd, ESCALATOR, type Person } from "../sim/crowd.ts";
 import { DOORS, HALL } from "../sim/hallPlan.ts";
 import type { TrainState } from "../sim/timetable.ts";
+import { height, width } from "../ui/page.ts";
 
 const { floor: P, edge: EDGE, wall: WALL, ceiling: TOP, half: L, end: END } = HALL;
 const SIDES = [-1, 1] as const;
@@ -186,7 +187,7 @@ export class Hall {
 
   /** Keep the middle of the picture in the middle of the part the panels leave free. */
   aim(room: { x: number; y: number; w: number; h: number }): void {
-    const [W, H] = [innerWidth, innerHeight];
+    const [W, H] = [width(), height()];
     this.camera.aspect = W / H;
     this.camera.fov = MathUtils.clamp(52 * Math.sqrt(1.35 / Math.max(0.45, room.w / room.h)) * Math.min(1.6, H / room.h) ** 0.6, 46, 84);
     this.camera.setViewOffset(W, H, W / 2 - room.x - room.w / 2, H / 2 - room.y - room.h / 2, W, H);

@@ -2,6 +2,7 @@ import { Vector3, type PerspectiveCamera } from "three";
 import type { Network, Station } from "../sim/network.ts";
 import type { Env } from "../render/env.ts";
 import type { TrainView } from "../render/trains.ts";
+import { boxOf } from "./page.ts";
 
 /** Station names over the 3D view, plus where the chosen train is going. */
 export class Labels {
@@ -36,7 +37,7 @@ export class Labels {
   under(x: number, y: number): string | null {
     const hit = this.items.find(({ el }) => {
       if (el.hidden) return false;
-      const r = el.getBoundingClientRect();
+      const r = boxOf(el);
       return x > r.left - 4 && x < r.right + 4 && y > r.top - 6 && y < r.bottom + 6;
     });
     return hit?.s.id ?? null;
@@ -46,7 +47,7 @@ export class Labels {
     // Names never sit under a panel. Measuring is slow, so only now and then.
     if (++this.age > 20) {
       this.age = 0;
-      this.covered = [...this.panels].map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => [r.x, r.y, r.width, r.height]);
+      this.covered = [...this.panels].map(boxOf).filter((r) => r.width).map((r) => [r.x, r.y, r.width, r.height]);
     }
     const taken = this.covered.slice();
     const place = (el: HTMLElement, at: Vector3, width: number, limit: number) => {

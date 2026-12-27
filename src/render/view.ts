@@ -1,6 +1,7 @@
 import { Box3, MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import { MapControls } from "three/addons/controls/MapControls.js";
 import type { Env } from "./env.ts";
+import { height, width } from "../ui/page.ts";
 import type { TrainView } from "./trains.ts";
 
 /** The camera never goes lower than this above the street (m), except in a cab. */
@@ -10,18 +11,15 @@ const FACING = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI 
 
 /**
  * A trackpad pinch would magnify the whole page and push the panels off the screen, so it zooms the city instead.
- * Browser zoom (Cmd or Ctrl with + and -) still enlarges the text. If the page is already magnified, the pinch is left alone so it can be undone.
+ * Browser zoom (Cmd or Ctrl with + and -) still enlarges the text.
  */
 function pinchCityOnly(dom: HTMLElement, speed: number) {
-  const magnified = () => (visualViewport?.scale ?? 1) > 1.01;
-  const stop = (e: Event) => !magnified() && e.preventDefault();
   // Chrome and Firefox send a pinch as a wheel with Ctrl; the city handles its own.
-  addEventListener("wheel", (e: WheelEvent) => e.ctrlKey && stop(e), { passive: false });
+  addEventListener("wheel", (e: WheelEvent) => e.ctrlKey && e.preventDefault(), { passive: false });
   // Safari sends its own events. Touch screens send them too, but there the city already follows the fingers.
   let last = 1;
   const pinch = (event: Event) => {
     const e = event as MouseEvent & { scale: number };
-    if (magnified()) return;
     e.preventDefault();
     if (e.type === "gesturestart") last = 1;
     const by = Math.log(e.scale / last);
@@ -134,7 +132,7 @@ export class View {
     // Phones held upright see a wider slice.
     this.camera.fov = aspect < 0.8 ? 58 : 45;
     // Sets the projection too.
-    this.camera.setViewOffset(innerWidth, innerHeight, 0, this.lifted, innerWidth, innerHeight);
+    this.camera.setViewOffset(width(), height(), 0, this.lifted, width(), height());
   }
 
   update(dt: number, env: Env): void {
@@ -183,7 +181,7 @@ export class View {
     if (Math.abs(this.lift - this.lifted) > 0.5) {
       this.lifted += (this.lift - this.lifted) * Math.min(1, dt * 8);
       if (Math.abs(this.lift - this.lifted) <= 0.5) this.lifted = this.lift;
-      camera.setViewOffset(innerWidth, innerHeight, 0, this.lifted, innerWidth, innerHeight);
+      camera.setViewOffset(width(), height(), 0, this.lifted, width(), height());
     }
     camera.updateMatrixWorld();
     env.altitude = Math.max(0, camera.position.y);

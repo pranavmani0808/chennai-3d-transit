@@ -786,6 +786,29 @@ groups.zoom = async () => {
     await layout(page);
     await page.close();
   });
+  await check("panels stay whole on a page that is already magnified", async () => {
+    const page = await open("t=12:00&q=low", DESK);
+    const cdp = await page.context().newCDPSession(page);
+    for (const k of [1.07, 1.6, 1]) {
+      await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: k });
+      for (const id of ["koyambedu", "thirumangalam"]) {
+        await page.evaluate((id) => window.__metro.select({ station: id }), id);
+        await page.waitForTimeout(700);
+        const out = await page.evaluate(() => {
+          const v = visualViewport;
+          const r = [...document.querySelectorAll(".glass, #open button, #inside button")].map((e) => [e.id || e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.width);
+          const cut = r.filter(([, r]) => r.left < v.offsetLeft - 1 || r.top < v.offsetTop - 1 || r.right > v.offsetLeft + v.width + 1 || r.bottom > v.offsetTop + v.height + 1).map(([n]) => n);
+          const [card, back] = ["#card", "#back"].map((q) => document.querySelector(q).getBoundingClientRect());
+          if (back.width && back.right > card.left) cut.push("back button is covered");
+          return cut;
+        });
+        assert.deepEqual(out, [], `magnified ${k}, ${id}`);
+      }
+      await page.mouse.click(700, 300);
+      await page.evaluate(() => window.__metro.select(null));
+    }
+    await page.close();
+  });
   // Safari's engine, which sends pinches as gesture events of its own.
   const safari = await webkit.launch({ executablePath: process.env.WEBKIT }); // WEBKIT: use a copy that is already installed
   await check("Safari: pinch zooms the city, never the page", async () => {

@@ -6,6 +6,7 @@ import { planTrip, type Trip } from "../sim/fares.ts";
 import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from "../sim/timetable.ts";
 import { Inside, type Room } from "./inside.ts";
 import type { Quality } from "../render/env.ts";
+import { boxOf, height, spot, width } from "./page.ts";
 
 /** Farther than this from every station (km), someone is not in Chennai. */
 const FAR = 30;
@@ -335,23 +336,23 @@ export class Ui {
 
   /** The part of the screen the panels leave free, or null while a sheet covers the card. */
   private room(): Room | null {
-    const [top, card] = [$("#top").getBoundingClientRect(), this.card.getBoundingClientRect()];
-    if (!this.sheets) return { x: top.right, y: 8, w: (card.width ? card.left : $("#map").getBoundingClientRect().left) - top.right, h: innerHeight - $("#credits").offsetHeight - 12 };
+    const [top, card] = [boxOf($("#top")), boxOf(this.card)];
+    if (!this.sheets) return { x: top.right, y: 8, w: (card.width ? card.left : boxOf($("#map")).left) - top.right, h: height() - $("#credits").offsetHeight - 12 };
     if (!card.width) return null;
-    const beside = card.left > innerWidth / 3;
-    return { x: 0, y: top.bottom + 4, w: beside ? card.left : innerWidth, h: (beside ? $("#credits").getBoundingClientRect().top : card.top) - top.bottom - 8 };
+    const beside = card.left > width() / 3;
+    return { x: 0, y: top.bottom + 4, w: beside ? card.left : width(), h: (beside ? boxOf($("#credits")).top : card.top) - top.bottom - 8 };
   }
 
   private drawInside() {
     if (!this.below) return;
     const room = this.room();
-    const key = room && JSON.stringify([this.below[0].id, room, innerWidth, innerHeight]);
+    const key = room && JSON.stringify([this.below[0].id, room, width(), height()]);
     if (room && key && key !== this.drawn) {
       this.drawn = key;
       const acts = $("#inside-acts");
       const list = $("#platforms");
-      acts.style.cssText = `top:${room.y + 4}px;right:${innerWidth - room.x - room.w + 8}px`;
-      list.style.cssText = `left:${room.x + 8}px;width:${room.w - 16}px;bottom:${innerHeight - room.y - room.h + 8}px`;
+      acts.style.cssText = `top:${room.y + 4}px;right:${width() - room.x - room.w + 8}px`;
+      list.style.cssText = `left:${room.x + 8}px;width:${room.w - 16}px;bottom:${height() - room.y - room.h + 8}px`;
       if (this.flat) this.cut.draw(this.below, room, short, h);
       else {
         const top = acts.offsetHeight + 8;
@@ -360,7 +361,7 @@ export class Ui {
     }
     const hour = this.clock.time / 3600;
     $("#inside").classList.toggle("night", hour < 6 || hour > 18.4);
-    if (this.flat) return this.cut.boards((s, to) => this.nextTimes(s, to, innerWidth < 360 ? 1 : innerWidth < 500 ? 2 : 3) || "No trains now");
+    if (this.flat) return this.cut.boards((s, to) => this.nextTimes(s, to, width() < 360 ? 1 : width() < 500 ? 2 : 3) || "No trains now");
     const rows = this.stops().flatMap((s) => ([1, -1] as const).map((dir) => ({ s, dir, to: this.towards(s, dir) })));
     const html = rows.map(({ s, dir, to }) => {
       const on = this.spot!.s === s && this.spot!.dir === dir;
@@ -400,7 +401,7 @@ export class Ui {
     if (terminus(s, dir) === s) return "Trains end here";
     const n = platformOf(s, dir);
     // Phones have no room for the number; the board in the hall shows it.
-    return `${n && innerWidth > 480 ? `Platform ${n} to` : "To"} ${short(terminus(s, dir).name)}`;
+    return `${n && width() > 480 ? `Platform ${n} to` : "To"} ${short(terminus(s, dir).name)}`;
   }
 
   /** What is happening at a platform now, in a few words. */
@@ -513,8 +514,8 @@ export class Ui {
 
   private wireMap() {
     this.mini.onclick = (e) => {
-      const r = this.mini.getBoundingClientRect();
-      const [px, py] = [e.clientX - r.left, e.clientY - r.top];
+      const r = boxOf(this.mini);
+      const [px, py] = [spot(e).x - r.left, spot(e).y - r.top];
       let best: Station | null = null;
       let near = 14;
       for (const l of this.net.lines)
@@ -624,8 +625,8 @@ export class Ui {
     if (!this.sheets) return 0;
     const sheet = this.card.hidden ? ["#ticket", "#map"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
     if (!sheet) return 0;
-    const middle = ($("#top").getBoundingClientRect().bottom + sheet.getBoundingClientRect().top) / 2;
-    return Math.max(0, innerHeight / 2 - middle);
+    const middle = (boxOf($("#top")).bottom + boxOf(sheet).top) / 2;
+    return Math.max(0, height() / 2 - middle);
   }
 
   update(dt: number): void {
