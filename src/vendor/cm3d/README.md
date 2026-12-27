@@ -5,3 +5,4 @@ Train, station and city-tile code by madesh-ops and the Chennai Metro 3D contrib
 
 Changes here: `walkPlan.ts` keeps only the station dimensions, and `VerticalProfile.ts` raises
 elevated layer 2, where one line crosses over another.
+`vehicleModel.ts` is the vehicle shapes from `Traffic.tsx`.
