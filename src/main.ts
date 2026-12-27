@@ -63,7 +63,7 @@ async function start() {
   await Promise.all([ground.load(BASE), city.load(QUALITY[quality])]);
   progress(0.8);
 
-  const view = new View(canvas);
+  const view = new View(canvas, net.lines.flatMap((l) => l.stations));
   const post = new PostFx(renderer, scene, view.camera);
   view.onCut = () => post.cut();
   const clock = new SimClock();
@@ -164,6 +164,7 @@ async function start() {
   if (at && net.byId.has(at)) flyToStation(at);
   else view.wholeCity();
   view.arrive();
+  if (!at && (!query.has("shot") || query.has("ask"))) ui.askWhere();
 
   const debug = query.has("debug") ? document.querySelector<HTMLElement>("#debug")! : null;
   if (debug) debug.hidden = false;

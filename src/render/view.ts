@@ -1,14 +1,16 @@
-import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { Box3, MathUtils, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import { MapControls } from "three/addons/controls/MapControls.js";
 import type { Env } from "./env.ts";
 import type { TrainView } from "./trains.ts";
 
+/** The camera never goes lower than this above the street (m), except in a cab. */
+const STREET = 4;
 type Mode = "free" | "follow" | "cab";
 const FACING = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
 
 /** The camera: free over the map, orbiting a followed train, or in its cab. */
 export class View {
-  readonly camera = new PerspectiveCamera(45, 1, 1, 150_000);
+  readonly camera = new PerspectiveCamera(45, 1, 1, 400_000);
   mode: Mode = "free";
   train: TrainView | null = null;
   /** Called when the view jumps instead of moving. */
@@ -19,15 +21,18 @@ export class View {
   private readonly controls: MapControls;
   private flight: { from: Vector3; to: Vector3; eyeFrom: Vector3; eyeTo: Vector3; t: number; time: number } | null = null;
   private readonly was = new Vector3();
+  /** The view can't be dragged beyond this. */
+  private readonly edge = new Box3();
   private readonly step = new Vector3();
 
-  constructor(dom: HTMLElement) {
+  constructor(dom: HTMLElement, stations: { x: number; z: number }[]) {
+    for (const s of stations) this.edge.expandByPoint(this.step.set(s.x, 0, s.z));
+    this.edge.expandByVector(this.step.set(4000, 0, 4000));
     const c = new MapControls(this.camera, dom);
     c.enableDamping = true;
     c.dampingFactor = 0.09;
-    c.maxPolarAngle = 1.5;
+    c.maxPolarAngle = 1.42;
     c.minDistance = 12;
-    c.maxDistance = 62_000;
     c.zoomToCursor = true;
     c.addEventListener("start", () => (this.flight = null));
     this.controls = c;
@@ -97,6 +102,8 @@ export class View {
 
   resize(aspect: number): void {
     this.camera.aspect = aspect;
+    // A little past the whole network, and no higher.
+    this.controls.maxDistance = aspect < 0.9 ? 60_000 : 32_000;
     // Phones held upright see a wider slice.
     this.camera.fov = aspect < 0.8 ? 58 : 45;
     // Sets the projection too.
@@ -134,8 +141,15 @@ export class View {
         camera.position.y = Math.exp(MathUtils.lerp(Math.log(Math.max(1, f.eyeFrom.y)), Math.log(Math.max(1, f.eyeTo.y)), e));
         if (f.t >= 1) this.flight = null;
       }
+      if (this.mode === "free") {
+        this.step.copy(controls.target).clamp(this.edge.min, this.edge.max).sub(controls.target).setY(0);
+        controls.target.add(this.step);
+        camera.position.add(this.step);
+      }
+      // Close up you can look along the street; from high up only down at the map.
+      controls.maxPolarAngle = MathUtils.lerp(1.42, 0.92, MathUtils.smoothstep(camera.position.distanceTo(controls.target), 800, 20_000));
       controls.update(dt);
-      if (camera.position.y < 1.6) camera.position.y = 1.6;
+      if (camera.position.y < STREET) camera.position.y = STREET;
       env.focus.set(controls.target.x, 0, controls.target.z);
       env.range = camera.position.distanceTo(controls.target);
     }

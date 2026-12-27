@@ -58,6 +58,19 @@
       </div>
     </section>
 
+    <dialog id="where" aria-labelledby="where-h">
+      <h2 id="where-h">Where are you?</h2>
+      <p>See the next trains from the station nearest to you.</p>
+      <button type="button" class="primary" id="locate">Use my location</button>
+      <form id="pick">
+        <label>Or choose your station <select id="here"></select></label>
+        <button type="submit">Show station</button>
+      </form>
+      <p id="where-say" role="status"></p>
+      <button type="button" id="skip">Skip and see the whole city</button>
+      <p class="note">Your location stays on this device. It is not sent or saved.</p>
+    </dialog>
+
     <nav id="tabs" class="glass" aria-label="Panels">
       <button type="button" data-tab="ticket">Ticket price</button><button type="button" data-tab="map">Live map</button><button type="button" data-tab="view">View</button>
     </nav>

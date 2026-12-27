@@ -254,6 +254,7 @@ const groups = {
       await page.mouse.click(b.x + 10, b.y + 8);
       assert.match(await text(page, "#card"), /No trains now/);
       await layout(page);
+      await page.click('#card [data-act="close"]');
       await page.click("#preview");
       await until(page, () => Number(document.querySelector("#total").textContent) > 25);
       await page.click("#live");
@@ -460,6 +461,166 @@ const groups = {
       await page.close();
     }
   },
+};
+
+groups.where = async () => {
+  const place = (latitude, longitude) => ({ geolocation: { latitude, longitude }, permissions: ["geolocation"] });
+  for (const [kind, base] of [["laptop", DESK], ["phone", PHONE]]) {
+    await check(`${kind}: asks where you are, shows the nearest station`, async () => {
+      const page = await open("ask&t=12:00&q=low", { ...base, ...place(13.0505, 80.2125) }); // beside Vadapalani
+      assert.ok(await page.isVisible("#where"));
+      await shot(page, `where-${kind}`);
+      await page.click("#locate");
+      await until(page, () => !document.querySelector("#where").open);
+      const c = await text(page, "#card");
+      assert.match(c, /Vadapalani[\s\S]*Nearest to you, about \d+ m away[\s\S]*Next trains/);
+      assert.equal(await page.inputValue("#from"), "vadapalani");
+      await page.waitForTimeout(3300);
+      await layout(page);
+      await shot(page, `where-${kind}-found`);
+      assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length), 0);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("choose a station from the list", async () => {
+    const page = await open("ask&t=12:00&q=low", PHONE);
+    await page.selectOption("#here", "koyambedu");
+    await page.click("#pick button");
+    assert.match(await text(page, "#card"), /Koyambedu[\s\S]*Next trains/);
+    assert.doesNotMatch(await text(page, "#card"), /Nearest to you/);
+    await page.close();
+  });
+  await check("skip, Escape, and links to a station don't ask", async () => {
+    let page = await open("ask&t=12:00&q=low", DESK);
+    await page.click("#skip");
+    assert.equal(await page.isVisible("#where"), false);
+    assert.equal(await page.isVisible("#card"), false);
+    await page.close();
+    page = await open("ask&t=12:00&q=low", DESK);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.isVisible("#where"), false);
+    await page.close();
+    page = await open("ask&at=alandur&q=low", DESK);
+    assert.equal(await page.isVisible("#where"), false);
+    await page.close();
+  });
+  await check("location refused", async () => {
+    const page = await open("ask&t=12:00&q=low", PHONE, (p) => p.addInitScript(() => { navigator.geolocation.getCurrentPosition = (_ok, no) => setTimeout(() => no({ code: 1, PERMISSION_DENIED: 1 }), 50); }));
+    await page.click("#locate");
+    await until(page, () => /turned off/.test(document.querySelector("#where-say").textContent));
+    await shot(page, "where-refused");
+    await page.click("#pick button");
+    assert.ok(await page.isVisible("#card"));
+    await page.close();
+  });
+  await check("someone outside Chennai", async () => {
+    const page = await open("ask&t=12:00&q=low", { ...DESK, ...place(28.61, 77.2) });
+    await page.click("#locate");
+    await until(page, () => /far from Chennai/.test(document.querySelector("#where-say").textContent));
+    await page.close();
+  });
+  await check("question fits a small phone and one on its side", async () => {
+    for (const [w, h] of [[320, 568], [844, 390]]) {
+      const page = await open("ask&t=02:00&q=low", { ...PHONE, viewport: { width: w, height: h } });
+      const b = await page.locator("#where").boundingBox();
+      assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h);
+      await page.click("#skip");
+      await page.close();
+    }
+  });
+};
+groups.limits = async () => {
+  for (const [kind, options, top, at] of [["laptop", DESK, 32_000, "nandanam"], ["phone", PHONE, 60_000, "alandur"]]) {
+    const page = await open(`at=${at}&t=12:00&q=low`, options);
+    await check(`${kind}: the view can't go under the ground, too high or off the map`, async () => {
+      const w = options.viewport.width / 2;
+      let low = Infinity, high = 0, out = 0;
+      const look = async () => {
+        const r = await page.evaluate(() => { const { view } = window.__metro; const t = view.target; return [view.camera.position.y, t.x, t.z, t.y]; });
+        low = Math.min(low, r[0]); high = Math.max(high, r[0]);
+        out = Math.max(out, Math.abs(r[1]), Math.abs(r[2]));
+      };
+      const drag = async (dy, dx, button) => {
+        await page.mouse.move(w, 420); await page.mouse.down({ button });
+        for (let i = 1; i <= 5; i++) { await page.mouse.move(w + (dx * i) / 5, 420 + (dy * i) / 5); await look(); }
+        await page.mouse.up({ button }); await page.waitForTimeout(60); await look();
+      };
+      const wheel = async (n, d) => { await page.mouse.move(w, 420); for (let i = 0; i < n; i++) await page.mouse.wheel(0, d); await page.waitForTimeout(700); await look(); };
+      for (let i = 0; i < 4; i++) await drag(-300, 0, "right");
+      await wheel(50, -600);
+      for (let i = 0; i < 4; i++) await drag(-300, 60, "right");
+      for (let i = 0; i < 3; i++) await drag(300, 0, "left");
+      await shot(page, `lowest-${kind}`);
+      await wheel(140, 600);
+      for (let i = 0; i < 4; i++) await drag(-300, 0, "right");
+      await shot(page, `highest-${kind}`);
+      for (let i = 0; i < 6; i++) await drag(330, 100, "left");
+      for (let i = 0; i < 8; i++) await drag(-330, -100, "left");
+      await page.waitForTimeout(900); await look();
+      await shot(page, `edge-${kind}`);
+      assert.ok(low >= 3.99, `lowest ${low}`);
+      assert.ok(high <= top + 200, `highest ${high}`);
+      assert.ok(out < 25_000, `off the map by ${out}`);
+      const scrolled = await page.evaluate(() => [scrollX, scrollY, document.body.scrollTop]);
+      assert.deepEqual(scrolled, [0, 0, 0]);
+      return `height ${low.toFixed(0)} m to ${(high / 1000).toFixed(0)} km`;
+    });
+    await check(`${kind}: no page errors`, () => assert.deepEqual(page.errors, []));
+    await page.close();
+  }
+};
+
+groups.under = async () => {
+  for (const [kind, options] of [["laptop", DESK], ["phone", PHONE]]) {
+    const page = await open("at=nandanam&t=12:00&q=low", options);
+    await page.evaluate(() => window.__metro.select({ station: "nandanam" }));
+    await check(`${kind}: 2D view shows a train arrive, open its doors and leave`, async () => {
+      assert.match(await text(page, "#card"), /To Airport[\s\S]*To Wimco Nagar Depot[\s\S]*not the exact layout/);
+      await layout(page);
+      await page.evaluate(() => window.__metro.clock.setSpeed(10));
+      const train = () => page.evaluate(() => {
+        const out = [];
+        for (const g of document.querySelectorAll("#card .trains > g")) {
+          const [, x, y, r] = g.getAttribute("transform").match(/translate\((\S+) (\S+)\) rotate\((\d+)\)/).map(Number);
+          out.push({ id: g.dataset.id, x, y, r, open: Number(g.style.getPropertyValue("--open")) });
+        }
+        return out;
+      });
+      const seen = {};
+      for (let i = 0; i < 480 && Object.values(seen).filter((s) => s.doors && s.xs.at(-1) - s.xs[0]).length < 2; i++) {
+        for (const t of await train()) {
+          const s = (seen[t.id] ??= { xs: [], y: t.y, r: t.r, doors: false });
+          s.xs.push(t.x);
+          if (t.open > 0.9) { if (!s.doors && !Object.values(seen).some((o) => o.doors)) await shot(page, `under-${kind}`); s.doors = true; assert.ok(Math.abs(t.x - 190) < 2, `doors open ${t.x - 190} px from the middle`); }
+        }
+        await page.waitForTimeout(100);
+      }
+      const full = Object.values(seen).filter((s) => s.doors);
+      assert.ok(full.length >= 2, "two trains stopped");
+      for (const s of full) {
+        const dir = s.r ? -1 : 1;
+        assert.equal(s.y, dir > 0 ? 55 : 85);
+        assert.ok(s.xs.every((x, i) => !i || (x - s.xs[i - 1]) * dir > -0.2), "always moves forward");
+      }
+      return `${full.length} trains, ${new Set(full.map((s) => s.r)).size} directions`;
+    });
+    await check(`${kind}: Central shows both lines, elevated stations none`, async () => {
+      const plans = async (id) => { await page.evaluate((id) => window.__metro.select({ station: id }), id); await page.waitForTimeout(200); return page.locator("#card .plan").count(); };
+      assert.equal(await plans("central"), 2);
+      assert.match(await text(page, "#card"), /Trains end here/i);
+      await shot(page, `under-central-${kind}`);
+      await layout(page);
+      assert.equal(await plans("koyambedu"), 0);
+      const wrong = [];
+      const ids = await page.evaluate(() => window.__metro.tables.flatMap((t) => t.line.stations.map((s) => [s.id, s.underground && s.stop])));
+      for (const [id, below] of ids) if ((await plans(id)) > 0 !== below && id !== "central") wrong.push(id);
+      assert.deepEqual(wrong, []);
+      return `${ids.filter(([, b]) => b).length} underground stops`;
+    });
+    await check(`${kind}: no page errors`, () => assert.deepEqual(page.errors, []));
+    await page.close();
+  }
 };
 
 const only = process.argv[2];

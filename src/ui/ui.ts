@@ -1,8 +1,13 @@
 import type { Network, Station } from "../sim/network.ts";
 import type { SimClock } from "../sim/clock.ts";
+import { toXZ } from "../sim/geo.ts";
 import { planTrip } from "../sim/fares.ts";
 import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from "../sim/timetable.ts";
+import { moveTrains, platformsHtml } from "./platforms.ts";
 import type { Quality } from "../render/env.ts";
+
+/** Farther than this from every station (km), someone is not in Chennai. */
+const FAR = 30;
 
 export type Light = "clock" | number;
 export type Picked = { train: TrainState } | { station: string } | null;
@@ -44,6 +49,8 @@ export class Ui {
   private readonly bounds = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
   private picked: Picked = null;
   private sinceText = 1;
+  /** The station nearest the person, if they shared where they are. */
+  private nearest: { id: string; km: number } | null = null;
 
   constructor(net: Network, tables: LineTimetable[], clock: SimClock, act: Actions, quality: Quality) {
     this.net = net;
@@ -85,6 +92,60 @@ export class Ui {
     };
     $("#trip").onsubmit = (e) => e.preventDefault();
     show();
+  }
+
+  /** Ask where the person is, then open the nearest or chosen station. */
+  askWhere(): void {
+    const box = $<HTMLDialogElement>("#where");
+    const say = (s: string) => ($("#where-say").textContent = s);
+    const here = $<HTMLSelectElement>("#here");
+    const locate = $<HTMLButtonElement>("#locate");
+    const seen = new Set<string>();
+    here.innerHTML = this.net.lines
+      .map((l) => `<optgroup label="${l.name}">${l.stations.filter((s) => s.stop && !seen.has(s.id) && seen.add(s.id)).map((s) => `<option value="${s.id}">${h(s.name)}</option>`).join("")}</optgroup>`)
+      .join("");
+    const go = (id: string) => {
+      box.close();
+      const from = $<HTMLSelectElement>("#from");
+      from.value = id;
+      from.dispatchEvent(new Event("change"));
+      this.act.select({ station: id });
+      this.act.flyToStation(id);
+    };
+    $("#pick").onsubmit = (e) => {
+      e.preventDefault();
+      go(here.value);
+    };
+    $("#skip").onclick = () => box.close();
+    const failed = (s: string) => {
+      locate.disabled = false;
+      say(s);
+      here.focus();
+    };
+    locate.onclick = () => {
+      if (!navigator.geolocation) return failed("This browser can't share your location. Choose your station instead.");
+      locate.disabled = true;
+      say("Finding you…");
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => {
+          // They may have picked a station or skipped while waiting.
+          if (!box.open) return;
+          const [x, z] = toXZ(coords.longitude, coords.latitude);
+          let best = { id: "", km: Infinity };
+          for (const l of this.net.lines)
+            for (const s of l.stations) {
+              const km = Math.hypot(s.x - x, s.z - z) / 1000;
+              if (s.stop && km < best.km) best = { id: s.id, km };
+            }
+          if (best.km > FAR) return failed("You are far from Chennai Metro. Choose a station to look around.");
+          this.nearest = best;
+          go(best.id);
+        },
+        (e) => box.open && failed(e.code === e.PERMISSION_DENIED ? "Location is turned off for this page. Choose your station instead." : "Your location could not be found. Choose your station instead."),
+        { timeout: 10_000, maximumAge: 60_000 },
+      );
+    };
+    box.showModal();
   }
 
   private showFare(from: string, to: string) {
@@ -153,6 +214,7 @@ export class Ui {
     this.openTab("none");
     this.card.hidden = !p;
     this.card.scrollTop = 0;
+    this.card.classList.toggle("wide", !!p && "station" in p && this.net.byId.get(p.station)![0].underground);
     if (p) this.fillCard();
   }
 
@@ -171,7 +233,13 @@ export class Ui {
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.act;
     this.card.dataset.html = html;
     this.card.innerHTML = html;
+    this.moveTrains();
     if (focused) this.card.querySelector<HTMLElement>(`[data-act="${focused}"]`)?.focus();
+  }
+
+  private moveTrains() {
+    const p = this.picked;
+    if (p && "station" in p && !this.card.hidden) moveTrains(this.card, this.net.byId.get(p.station)!, this.tables);
   }
 
   private trainCard(t: TrainState): string {
@@ -211,12 +279,15 @@ export class Ui {
         return times.length ? `<dt><i class="dot" style="--c:${st.line.colour}"></i>${st.line.name} to<b>${h(short(to.name))}</b></dt><dd>${times.join(", ")}${times[times.length - 1] === "now" ? "" : " min"}</dd>` : "";
       });
     });
+    const plan = here.filter((x) => x.underground && x.stop).map((x) => platformsHtml(x, short, h)).join("");
     const body = !here.some((x) => x.stop) ? "<p>Not open yet. Trains pass without stopping.</p>" : rows.join("") ? `<p class="kind">Next trains</p><dl>${rows.join("")}</dl>` : "<p>No trains now. Service runs from about 5 AM to 11 PM.</p>";
     return `<header><div><p class="kind">${here.map((x) => `<i class="dot" style="--c:${x.line.colour}"></i>`).join("")}${here.length > 1 ? "Change lines here" : `${s.line.name}, ${s.underground ? "underground" : "elevated"}`}</p>
       <h2>${h(s.name)}</h2>${s.nameTa ? `<p lang="ta">${h(s.nameTa)}</p>` : ""}</div><button type="button" class="close" data-act="close" aria-label="Close">✕</button></header>
+      ${this.nearest?.id === id ? `<p class="near">Nearest to you, about ${this.nearest.km < 1 ? `${Math.max(1, Math.round(this.nearest.km * 10)) * 100} m` : `${this.nearest.km.toFixed(1)} km`} away in a straight line</p>` : ""}
+      ${plan}
       ${body}
       ${here.some((x) => x.stop) ? `<div class="acts"><button type="button" class="primary" data-act="from">Ticket from here</button><button type="button" data-act="to">Ticket to here</button></div>` : ""}
-      <p class="note">Timetable estimate, not live tracking.</p>`;
+      <p class="note">${plan ? "Simple diagram, not the exact layout. Follow the signs at the station. " : ""}Timetable estimate, not live tracking.</p>`;
   }
 
   private onCard(e: MouseEvent) {
@@ -347,6 +418,7 @@ export class Ui {
   }
 
   update(dt: number): void {
+    this.moveTrains();
     this.sinceText += dt;
     if (this.sinceText < 0.25) return;
     this.sinceText = 0;

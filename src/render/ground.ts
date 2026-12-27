@@ -6,6 +6,8 @@ import type { Wet } from "./wet.ts";
 
 const STREET = ["#54585e", "#54585e", "#595d62", "#63666a", "#6d6f71"].map((c) => new Color(c));
 
+const HORIZON = 300_000;
+
 const flat = (color: string, extra = {}) => new MeshStandardMaterial({ color, roughness: 0.95, depthTest: false, depthWrite: false, ...extra });
 
 /** The street-level layers: ground, water and every street, painted in order. */
@@ -19,10 +21,10 @@ export class Ground {
     wet.apply(this.water, true);
     wet.apply(this.streets, false);
     const map = makeGroundTexture();
-    map.repeat.set(4000, 4000);
+    map.repeat.set(15_000, 15_000);
     this.base = flat("#c6cbc6", { map });
     // Subdivided: one huge quad loses precision up close.
-    const plane = new PlaneGeometry(160_000, 160_000, 64, 64).rotateX(-Math.PI / 2);
+    const plane = new PlaneGeometry(600_000, 600_000, 240, 240).rotateX(-Math.PI / 2);
     this.add(plane, this.base, FLAT.ground);
   }
 
@@ -69,6 +71,19 @@ function upward(pos: Float32Array | number[]): BufferGeometry {
 
 function waterGeometry(polys: number[][][]): BufferGeometry {
   const out: number[] = [];
+  // The sea stops at the edge of the map data; carry it on to the horizon.
+  const zs = polys.flatMap(([o]) => o.filter((_, i) => i % 2));
+  const [north, south] = zs.reduce(([a, b], z) => [Math.min(a, z), Math.max(b, z)], [Infinity, -Infinity]);
+  for (const [o] of polys) {
+    const rows = o.filter((_, i) => i % 2);
+    if (!rows.includes(north) || !rows.includes(south)) continue;
+    const east = o.reduce((m, v, i) => (i % 2 ? m : Math.max(m, v)), -Infinity);
+    for (let i = 0; i < o.length; i += 2) {
+      if (o[i] === east) o[i] = HORIZON;
+      if (o[i + 1] === north) o[i + 1] = -HORIZON;
+      if (o[i + 1] === south) o[i + 1] = HORIZON;
+    }
+  }
   for (const rings of polys) {
     const [outer, ...holes] = rings.map((r) => {
       const pts: Vector2[] = [];
