@@ -1,3 +1,4 @@
+import { tripsBetween } from "../src/sim/trips.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -58,17 +59,35 @@ test("headways hold and turnarounds are long enough", () => {
   for (const tt of tables) {
     assert.ok(tt.turn >= TURNAROUND);
     const st = tt.line.stations.filter((s) => s.stop)[3];
-    const same = tt.arrivals(st, 12 * 3600).filter((a, _, all) => a.to === all[0].to);
-    assert.ok(Math.abs(same[1].in - same[0].in - tt.line.headway) < 1e-6);
+    const [a, b] = tt.next(st, 1, 12 * 3600, 2);
+    assert.ok(Math.abs(b - a - tt.line.headway) < 1e-6);
   }
 });
 
 test("the arrivals board agrees with the trains", () => {
   const tt = tables[0];
   const st = tt.line.stations[10];
-  const soon = tt.arrivals(st, 12 * 3600)[0];
-  tt.update(12 * 3600 + soon.in + 1);
-  assert.ok(tt.trains.some((t) => t.running && t.last === st && t.v === 0 && t.to === soon.to));
+  const [soon] = tt.next(st, 1, 12 * 3600, 1);
+  tt.update(12 * 3600 + soon + 1);
+  assert.ok(tt.trains.some((t) => t.running && t.last === st && t.v === 0 && t.dir === 1));
+});
+
+test("the next five trains, at any hour, are real trains in order", () => {
+  for (const tt of tables)
+    for (const st of tt.line.stations.filter((s) => s.stop))
+      for (const dir of [1, -1] as const) {
+        const end = tt.calls[dir][tt.calls[dir].length - 1].station;
+        for (const time of [0, 600, 3 * 3600, 5 * 3600, 12 * 3600, 22.9 * 3600, 23.5 * 3600, 86399]) {
+          const five = tt.next(st, dir, time, 5);
+          if (st === end) { assert.deepEqual(five, []); continue; }
+          assert.equal(five.length, 5);
+          five.forEach((t, i) => assert.ok(t >= 0 && (!i || t > five[i - 1])));
+          for (const t of five) {
+            tt.update((time + t + 0.5) % 86400);
+            assert.ok(tt.trains.some((x) => x.running && x.dir === dir && Math.abs(x.d - st.d) < 1), `${st.id} ${dir} at ${time}`);
+          }
+        }
+      }
 });
 
 test("fares by distance, across lines", () => {
@@ -101,4 +120,23 @@ test("Chennai time and eased speed", () => {
   assert.ok(c.rate > 1 && c.rate < 10);
   for (let i = 0; i < 300; i++) c.tick(0.016);
   assert.equal(c.rate, 10);
+});
+
+test("trips between stations use real trains, in order, with time to change", () => {
+  for (const [from, to] of [["poonamallee-bypass", "vadapalani"], ["mullaithottam", "nandanam"], ["wimco-nagar-depot", "mullaithottam"]])
+    for (const hour of [6, 12, 22]) {
+      const trips = tripsBetween(net, tables, from, to, hour * 3600, 3600);
+      assert.ok(trips.length >= 1, `${from} ${to} ${hour}`);
+      for (const rides of trips)
+        rides.forEach((r, i) => {
+          if (i) assert.ok(r.leave - rides[i - 1].arrive >= 240);
+          const tt = tables.find((t) => t.line === r.from.line)!;
+          for (const [at, st] of [[r.leave - 1, r.from], [r.arrive + 1, r.to]] as const) {
+            tt.update(at % 86400);
+            assert.ok(r.run.train.running && Math.abs(r.run.train.d - st.d) < 1, `${r.run.train.id} at ${st.id}`);
+            const late = (((at - r.run.train.since - r.run.began) % 86400) + 86400) % 86400;
+            if (st === r.from) assert.ok(late < 1e-3 || late > 86400 - 1e-3);
+          }
+        });
+    }
 });

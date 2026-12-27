@@ -424,7 +424,7 @@ const groups = {
       assert.equal(await page.isVisible("#card"), false);
     });
     await check("phone: tabs open, switch and close", async () => {
-      for (const t of ["ticket", "map", "view"]) { await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(300); assert.ok(await page.isVisible(`#${t}`)); await layout(page); await shot(page, `phone-${t}`); }
+      for (const t of ["ticket", "next", "track", "map", "view"]) { await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(300); assert.ok(await page.isVisible(`#${t}`)); await layout(page); await shot(page, `phone-${t}`); }
       await page.tap("#filters");
       assert.equal(await page.isVisible("#view"), false);
     });
@@ -473,7 +473,7 @@ const groups = {
         const look = (what) => layout(page).catch((e) => bad.push(`${what}: ${e.message.match(/'[^']+'/g)?.join(" ")}`));
         await shot(page, `${slug}-closed`);
         await look("closed");
-        for (const t of ["ticket", "map", "view"]) { await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(250); await shot(page, `${slug}-${t}`); await look(t); }
+        for (const t of ["ticket", "next", "track", "map", "view"]) { await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(250); await shot(page, `${slug}-${t}`); await look(t); }
         await page.evaluate(() => window.__metro.select({ station: "alandur" }));
         await look("station");
         await page.tap('#card [data-act="close"]');
@@ -858,6 +858,159 @@ groups.zoom = async () => {
       await page.close();
     });
   await safari.close();
+};
+
+groups.next = async () => {
+  const cells = (page, box) => page.$$eval(`${box} .next > li`, (rows) => rows.map((r) => ({ to: r.querySelector("p").innerText.replace(/\s+/g, " ").trim(), at: [...r.querySelectorAll("ol li")].map((c) => c.innerText.replace(/\s+/g, " ")) })));
+  const pick = async (page, id) => { if (!(await page.isVisible("#next"))) await page.click('button[data-tab="next"]:visible'); await page.selectOption("#next-at", id); await page.waitForTimeout(500); };
+  for (const [kind, base] of [["laptop", DESK], ["small phone", { ...PHONE, viewport: { width: 320, height: 568 } }], ["phone", PHONE], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }]]) {
+    const slug = kind.replaceAll(" ", "-");
+    await check(`${kind}: next five trains at Mullaithottam, at a line change and at a last stop`, async () => {
+      const page = await open("t=12:00&q=low", base);
+      await page.click('button[data-tab="next"]:visible');
+      await page.waitForTimeout(300);
+      assert.equal(await page.inputValue("#next-at"), "");
+      await pick(page, "mullaithottam");
+      let rows = await cells(page, "#next");
+      assert.equal(rows.length, 2);
+      for (const r of rows) { assert.equal(r.at.length, 5); for (const c of r.at) assert.match(c, /^(now|\d+ min) \d+:\d\d (AM|PM)$/); }
+      assert.match(await text(page, "#next"), /Timetable estimate/);
+      await layout(page);
+      await shot(page, `next-${slug}`);
+      const wide = await page.$$eval("#next ol li", (all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+      assert.equal(wide, 0, "times fit their boxes");
+      await pick(page, "alandur");
+      assert.equal((await cells(page, "#next")).length, 4);
+      await shot(page, `next-${slug}-alandur`);
+      await layout(page);
+      await pick(page, "poonamallee-bypass");
+      assert.equal((await cells(page, "#next")).length, 1);
+      await page.click("#next-close");
+      assert.equal(await page.isVisible("#next"), false);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+    await check(`${kind}: tapping Mullaithottam shows the same five, and the button starts there`, async () => {
+      const page = await open("t=12:00&q=low", base);
+      await page.evaluate(() => window.__metro.select({ station: "mullaithottam" }));
+      await page.waitForTimeout(400);
+      const card = await cells(page, "#card");
+      assert.deepEqual(card.map((r) => r.at.length), [5, 5]);
+      await layout(page);
+      await shot(page, `next-${slug}-card`);
+      await page.click('button[data-tab="next"]:visible');
+      await page.waitForTimeout(400);
+      assert.equal(await page.inputValue("#next-at"), "mullaithottam");
+      assert.deepEqual((await cells(page, "#next")).map((r) => r.to), card.map((r) => r.to));
+      await page.close();
+    });
+    await check(`${kind}: from inside an underground station`, async () => {
+      const page = await open("t=12:00&q=low", base);
+      await page.evaluate(() => window.__metro.select({ station: "nandanam" }));
+      await page.waitForTimeout(600);
+      await page.click('button[data-tab="next"]:visible, [data-act="trains"]:visible');
+      await page.waitForTimeout(400);
+      assert.equal(await page.inputValue("#next-at"), "nandanam");
+      assert.deepEqual((await cells(page, "#next")).map((r) => r.at.length), [5, 5]);
+      await layout(page);
+      await shot(page, `next-${slug}-inside`);
+      await page.close();
+    });
+  }
+  for (const [t, name, want] of [["22:55", "late", /Last trains tonight/], ["02:00", "closed", /No trains now[\s\S]*First trains[\s\S]*5:\d\d AM/], ["23:58", "midnight", /5:\d\d AM/]])
+    await check(`next trains at ${t}`, async () => {
+      const page = await open(`t=${t}&q=low`, DESK);
+      await pick(page, "mullaithottam");
+      assert.match(await text(page, "#next"), want);
+      await shot(page, `next-${name}`);
+      await layout(page);
+      await page.close();
+    });
+  for (const [kind, base] of [["laptop", DESK], ["small phone", { ...PHONE, viewport: { width: 320, height: 568 } }], ["phone", PHONE], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }]]) {
+    const slug = kind.replaceAll(" ", "-");
+    await check(`${kind}: every train from Poonamallee to Vadapalani between 6 and 7 AM, with its stops`, async () => {
+      const page = await open("t=06:20&q=low", base);
+      await pick(page, "poonamallee-bypass");
+      await page.selectOption("#next-to", "vadapalani");
+      await page.waitForTimeout(400);
+      await page.selectOption("#next-when", "6");
+      await page.waitForTimeout(400);
+      const trips = await page.$$eval("#next summary", (all) => all.map((e) => e.innerText.replace(/\s+/g, " ")));
+      assert.ok(trips.length >= 7 && trips.length <= 8, trips.join(" | "));
+      for (const t of trips) assert.match(t, /^6:\d\d AM to [67]:\d\d AM \d+ min/);
+      await layout(page);
+      await shot(page, `trip-${slug}`);
+      // One that left before 6:20 is on its way, so it can be tracked.
+      await page.click("#next summary >> nth=1");
+      await page.waitForTimeout(700);
+      const stops = await text(page, "#next details[open] .stops");
+      assert.match(stops, /Poonamallee Bypass[\s\S]*Mullaithottam[\s\S]*Alapakkam\s+Doesn't stop[\s\S]*Vadapalani\s+\d/);
+      assert.ok(await page.isVisible("#next details[open] .stops"), "stays open while the clock runs");
+      await shot(page, `trip-${slug}-stops`);
+      await page.click("#next details[open] [data-train]");
+      await page.waitForTimeout(500);
+      assert.match(await text(page, "#card"), /Poonamallee Bypass to Vadapalani/);
+      assert.notEqual((await cam(page)).mode, "free");
+      await layout(page);
+      await page.close();
+    });
+    await check(`${kind}: a trip with a change of line`, async () => {
+      const page = await open("t=18:00&q=low", base);
+      await pick(page, "mullaithottam");
+      await page.selectOption("#next-to", "nandanam");
+      await page.waitForTimeout(400);
+      await page.click("#next summary >> nth=0");
+      await page.waitForTimeout(300);
+      assert.match(await text(page, "#next details[open]"), /2 changes[\s\S]*Yellow Line to[\s\S]*Change to the Green Line to[\s\S]*Change to the Blue Line to[\s\S]*Nandanam/);
+      await shot(page, `trip-${slug}-change`);
+      await page.selectOption("#next-to", "mullaithottam");
+      await page.waitForTimeout(400);
+      assert.match(await text(page, "#next"), /two different stations/);
+      await page.close();
+    });
+    await check(`${kind}: track a train picked from the list`, async () => {
+      const page = await open("t=12:00&q=low", base);
+      await page.click('button[data-tab="track"]:visible');
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator("#track-list [data-train]").count(), await page.evaluate(() => window.__metro.tables.flatMap((t) => t.trains).filter((t) => t.running).length));
+      await layout(page);
+      await shot(page, `track-${slug}`);
+      await page.selectOption("#track-way", "yellow1");
+      await page.waitForTimeout(400);
+      const names = await text(page, "#track-list");
+      assert.match(names, /Yellow Line to/);
+      assert.doesNotMatch(names, /Blue Line/);
+      await page.click("#track-list [data-train] >> nth=0");
+      await page.waitForTimeout(900);
+      if (!(await page.isVisible("#card .run .stops"))) await page.click("#card .run summary");
+      await page.waitForTimeout(2500);
+      const list = await text(page, "#card .run .stops");
+      assert.match(list, /Doesn't stop/);
+      assert.match(list, /(Here now|min)\s+12:\d\d PM/);
+      const seen = await page.evaluate(() => { const l = document.querySelector("#card .run .stops").getBoundingClientRect(), r = document.querySelector("#card :is(.here, .soon)").getBoundingClientRect(); return r.top >= l.top - 1 && r.bottom <= l.bottom + 1; });
+      assert.ok(seen, "the current stop is in view");
+      await layout(page);
+      await shot(page, `track-${slug}-card`);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("trips: no train in the hour gives the next one", async () => {
+    const page = await open("t=02:00&q=low", DESK);
+    await pick(page, "mullaithottam");
+    await page.selectOption("#next-to", "vadapalani");
+    await page.waitForTimeout(400);
+    assert.match(await text(page, "#next"), /No trains in this hour[\s\S]*5:\d\d AM/);
+    await page.close();
+  });
+  await check("next trains: a stop with no service can't be chosen, and says so when tapped", async () => {
+    const page = await open("t=12:00&q=low", DESK);
+    assert.ok(await page.$eval('#next-at option[value="alapakkam"]', (o) => o.disabled));
+    await page.evaluate(() => window.__metro.select({ station: "alapakkam" }));
+    await page.waitForTimeout(400);
+    assert.match(await text(page, "#card"), /Not open yet/);
+    await page.close();
+  });
 };
 
 const only = process.argv[2];

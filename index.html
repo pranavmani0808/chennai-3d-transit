@@ -35,6 +35,8 @@
 
     <div id="open">
       <button type="button" class="primary" data-tab="ticket" id="fare-open">Ticket fare</button>
+      <button type="button" data-tab="next" id="next-open">Next trains</button>
+      <button type="button" data-tab="track" id="track-open">Track a train</button>
       <button type="button" data-tab="view" id="filters">Filters</button>
     </div>
 
@@ -48,6 +50,20 @@
         <button type="submit" class="primary">Show ticket</button>
       </form>
       <div id="fare" aria-live="polite" hidden></div>
+    </section>
+
+    <section id="next" class="glass panel" aria-labelledby="next-h">
+      <header><h2 id="next-h">Next trains</h2><button type="button" class="close" id="next-close" aria-label="Close">✕</button></header>
+      <label>From <select id="next-at"></select></label>
+      <label>To <select id="next-to"></select></label>
+      <label id="ask-when" hidden>Leaving <select id="next-when"></select></label>
+      <div id="next-list"></div>
+    </section>
+
+    <section id="track" class="glass panel" aria-labelledby="track-h">
+      <header><h2 id="track-h">Track a train</h2><button type="button" class="close" id="track-close" aria-label="Close">✕</button></header>
+      <label>Which way? <select id="track-way"></select></label>
+      <div id="track-list"></div>
     </section>
 
     <section id="map" class="glass panel" aria-labelledby="map-h">
@@ -89,7 +105,7 @@
     </dialog>
 
     <nav id="tabs" class="glass" aria-label="Panels">
-      <button type="button" data-tab="ticket">Ticket fare</button><button type="button" data-tab="map">Live map</button>
+      <button type="button" data-tab="ticket">Ticket fare</button><button type="button" data-tab="next">Next trains</button><button type="button" data-tab="track">Track train</button><button type="button" data-tab="map">Live map</button>
     </nav>
 
     <footer id="credits">

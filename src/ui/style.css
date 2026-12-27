@@ -52,7 +52,7 @@ button { cursor: pointer; white-space: nowrap; }
 select { width: 100%; appearance: none; -webkit-appearance: none; padding-right: 32px; text-overflow: ellipsis; background: #1b222c url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'><path d='M1 1.5l5 5 5-5' fill='none' stroke='%23a9b4c0' stroke-width='1.8'/></svg>") no-repeat right 11px center / 12px; }
 button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button[aria-pressed="true"], button[aria-expanded="true"], button.primary { background: var(--accent); border-color: transparent; color: #16130a; font-weight: 600; }
-@media (hover: hover) { button:hover { transform: translateY(-1px); background-color: rgb(255 255 255 / 0.16); } button[aria-pressed="true"]:hover, button.primary:hover { background-color: #ffca26; } }
+@media (hover: hover) { button:hover { transform: translateY(-1px); background-color: rgb(255 255 255 / 0.16); } button[aria-pressed="true"]:hover, button[aria-expanded="true"]:hover, button.primary:hover { background-color: #ffca26; } }
 h2 { font-size: 15px; font-weight: 600; }
 
 #top { top: var(--gap); left: var(--gap); width: 320px; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
@@ -64,18 +64,19 @@ h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 #per-line { grid-column: 1 / -1; display: flex; gap: 14px; font-variant-numeric: tabular-nums; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px; }
 
-#open { position: fixed; z-index: 2; top: 158px; left: var(--gap); width: 320px; display: flex; gap: 8px; }
-#open button { flex: 1; min-height: 46px; font-size: 16px; }
+#open { position: fixed; z-index: 2; top: 158px; left: var(--gap); width: 320px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#open button { min-height: 46px; font-size: 16px; }
 #open button:not(.primary, [aria-expanded="true"]) { background: #161c25; }
-#ticket, #view { display: none; top: 214px; left: var(--gap); width: 320px; max-height: calc(100% - 254px); overflow: auto; }
+#ticket, #next, #track, #view { display: none; top: 268px; left: var(--gap); width: 320px; max-height: calc(100% - 308px); overflow: auto; }
 [data-tab="view"] #view { display: grid; gap: 8px; }
 #view h3 { font-size: 13px; font-weight: 600; color: var(--dim); }
-[data-tab="ticket"] #ticket { display: block; }
-#ticket > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+[data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track { display: block; }
+#ticket > header, #next > header, #track > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .close { min-height: 36px; width: 36px; padding: 0; flex: none; }
 #trip { display: grid; gap: 12px; }
-#trip label { color: var(--dim); font-size: 14px; }
-#trip select { margin-top: 4px; min-height: 44px; font-size: 16px; color: var(--text); }
+#trip label, #next label, #track label { color: var(--dim); font-size: 14px; }
+#next label { display: block; margin-top: 8px; }
+#trip select, #next select, #track select { margin-top: 4px; min-height: 44px; font-size: 16px; color: var(--text); }
 #known { display: flex; align-items: center; gap: 8px; color: var(--dim); }
 #known b { color: var(--text); flex: 1; }
 #trip-say { color: var(--accent); }
@@ -117,7 +118,46 @@ h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 #card { top: var(--gap); right: var(--gap); width: 330px; max-height: calc(100% - 365px); overflow: auto; }
 #card header { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 8px; }
 #card h2 { font-size: 19px; line-height: 1.25; }
-#card .kind { color: var(--dim); font-size: 13px; }
+#next-list .kind { margin-top: 12px; }
+.next { display: grid; gap: 12px; margin-top: 6px; }
+.next p { color: var(--dim); } .next p b { color: var(--text); font-weight: 600; }
+.next em { font-style: normal; color: var(--accent); font-size: 13px; white-space: nowrap; }
+.next ol { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-top: 5px; }
+.next ol li { padding: 4px 0; border-radius: 7px; background: var(--raise); text-align: center; line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.next ol b { display: block; font-size: 14px; } .next ol span { font-size: 11.5px; }
+.next ol b + span { color: var(--dim); }
+.way { margin: 12px 0 5px; color: var(--dim); } .way b { color: var(--text); font-weight: 600; }
+details { margin-top: 8px; border-radius: 9px; background: var(--raise); padding: 0 10px; }
+summary { min-height: 44px; display: flex; align-items: center; gap: 6px; cursor: pointer; font-variant-numeric: tabular-nums; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 4px 0 6px; border: solid var(--dim); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+summary > div { flex: 1; padding: 6px 0; }
+summary b { white-space: nowrap; }
+summary span { margin-left: 8px; white-space: nowrap; color: var(--dim); font-size: 13px; }
+.run summary { justify-content: space-between; font-weight: 600; }
+details .way:first-of-type { margin-top: 2px; }
+details button { width: 100%; margin: 8px 0 10px; }
+/* The line runs down the side with a dot for each stop. */
+.stops { padding-bottom: 6px; }
+.stops li { position: relative; display: flex; gap: 10px; align-items: baseline; padding: 4px 0 4px 20px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.stops li::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 4px; background: var(--c); }
+.stops li:first-child::before { top: 50%; } .stops li:last-child::before { bottom: 50%; }
+.stops li::after { content: ""; position: absolute; left: 2px; top: calc(50% - 5px); width: 10px; height: 10px; border-radius: 50%; background: #eef2f6; border: 2px solid var(--c); box-sizing: border-box; }
+.stops span { flex: 1; min-width: 0; } .stops i { font-style: normal; color: var(--dim); font-size: 13px; white-space: nowrap; } .stops b { font-weight: 600; white-space: nowrap; }
+.stops .past, .stops .skip { color: var(--dim); } .stops .past b, .stops .skip b { font-weight: 400; }
+.stops .skip::after { display: none; }
+.stops .here span, .stops .here i, .stops .soon i { color: var(--accent); font-weight: 600; }
+.stops .here::after { background: var(--accent); border-color: #fff; }
+.run .stops { max-height: 220px; overflow: auto; overscroll-behavior: contain; }
+#track-list button { display: block; width: 100%; margin-top: 6px; padding: 7px 12px; text-align: left; line-height: 1.35; white-space: normal; }
+#track-list b { font-weight: 600; } #track-list button span { display: block; font-size: 13px; opacity: 0.8; }
+.stops small { display: block; font-size: 12px; font-weight: 400; color: var(--dim); }
+/* The list of stops says these; a phone keeps that list folded. */
+.brief, .brief-row { display: none; }
+/* One bright button at a time. */
+body:not([data-tab="none"], [data-tab="ticket"]) #fare-open { background: #161c25; border-color: var(--line); color: var(--text); font-weight: 400; }
+#card .kind, #next .kind { color: var(--dim); font-size: 13px; }
 .route { height: 6px; border-radius: 3px; background: var(--raise); margin: 10px 0; overflow: hidden; }
 .route i { display: block; height: 100%; background: var(--c); transform-origin: left; }
 dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin: 0; }
@@ -203,17 +243,20 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   .inside .more { display: none; }
   .inside #open { display: none; }
   /* Filters sits under the header and opens downwards. */
-  #open { top: 84px; left: auto; right: var(--gap); width: auto; }
-  #fare-open, [data-tab="ticket"] #open { display: none; }
+  #open { display: block; top: 84px; left: auto; right: var(--gap); width: auto; }
+  #fare-open, #next-open, #track-open, [data-tab="ticket"] #open, [data-tab="next"] #open, [data-tab="track"] #open { display: none; }
+  /* An open sheet covers the platforms. */
+  body:not([data-tab="none"]) :is(#inside-acts, #platforms) { visibility: hidden; }
   #open button { min-height: 44px; }
   #view { top: 136px; left: var(--gap); right: var(--gap); width: auto; max-width: 480px; margin-left: auto; max-height: calc(100% - var(--foot, 44px) - 208px); }
   #tabs { display: flex; gap: 6px; left: var(--gap); right: var(--gap); bottom: calc(var(--foot, 44px) + 6px); padding: 6px; }
-  #tabs button { flex: 1; min-height: 44px; padding: 0 6px; }
-  #ticket, #map { display: none; }
+  #tabs button { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; font-size: 14px; white-space: normal; line-height: 1.2; }
+  #ticket, #next, #track, #map { display: none; }
   #count span, #per-line { font-size: 13px; white-space: nowrap; }
-  #ticket, #map, #card { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 208px)); overflow: auto; }
-  #ticket { max-height: calc(100% - var(--foot, 44px) - 172px); }
-  [data-tab="ticket"] #ticket, [data-tab="map"] #map { display: block; }
+  #ticket, #next, #track, #map, #card { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 208px)); overflow: auto; }
+  #ticket, #next, #track { max-height: calc(100% - var(--foot, 44px) - 172px); }
+  [data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track, [data-tab="map"] #map { display: block; }
+  .brief-row { display: revert; }
   .set { display: flex; flex-wrap: wrap; gap: 5px; }
   .set button, .inline select { min-height: 44px; }
   .set button { flex: 1 0 auto; padding: 0 6px; font-size: 13px; }
@@ -231,7 +274,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
 /* On its side: the ticket sits beside the directions. */
 @media (max-height: 500px) and (min-width: 560px) {
   #top { max-width: min(480px, calc(100% - 110px)); }
-  #card, #map { max-height: calc(100% - var(--foot, 44px) - 160px); }
+  #card, #map, #next, #track { max-height: calc(100% - var(--foot, 44px) - 160px); }
   #ticket { max-height: calc(100% - var(--foot, 44px) - 88px); z-index: 3; }
   #open { top: var(--gap); }
   #view { top: 84px; max-height: calc(100% - var(--foot, 44px) - 156px); }
@@ -239,6 +282,9 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #trip > button { grid-column: 1 / -1; }
   #closed { top: 84px; }
   .inside #open { display: flex; }
+  .inside .brief { display: block; }
+  #next label { display: inline-block; width: 32%; margin: 0 0.5% 0 0; }
+  #next .next { grid-template-columns: 1fr 1fr; }
   .inside #card { left: auto; width: 290px; bottom: calc(var(--foot, 44px) + 6px); max-height: calc(100% - var(--foot, 44px) - 96px); }
   .inside[data-tab="none"] #tabs { visibility: hidden; }
   #trip { grid-template-columns: 1fr 1fr; align-items: end; }
@@ -247,6 +293,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #fare h3 { margin: 0; }
 }
 @media (max-width: 360px) {
+  .next ol { gap: 3px; } .next ol span { font-size: 10.5px; letter-spacing: -0.02em; }
   #platforms b { font-size: 12.5px; white-space: normal; }
   #platforms button { padding: 5px 7px; }
   #count i { display: none; }

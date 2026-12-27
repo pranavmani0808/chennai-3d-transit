@@ -65,7 +65,7 @@ async function desktop() {
   await page.mouse.click(...(await spot(page, "() => window.wanted.centre")));
   const card = await text(page, "#card");
   assert.match(card, /Next stop[\s\S]*min/);
-  assert.match(card, /Last stop[\s\S]*min/);
+  assert.match(card, /All stops and times[\s\S]*min/);
   assert.equal(await page.evaluate(() => window.wanted === window.__metro.view.train), true);
   const mode = () => page.evaluate(() => window.__metro.view.mode);
   await page.click('#card [data-act="cab"]');

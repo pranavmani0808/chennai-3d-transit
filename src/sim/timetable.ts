@@ -59,6 +59,15 @@ export interface Call {
   depart: number;
 }
 
+/** One train's trip, as seen from a station. Times are seconds after midnight. */
+export interface Run {
+  /** When it leaves its first station. */
+  began: number;
+  arrive: number;
+  depart: number;
+  train: TrainState;
+}
+
 export interface TrainState {
   id: string;
   line: Line;
@@ -82,6 +91,8 @@ export interface TrainState {
   next: Station;
   nextIn: number;
   endIn: number;
+  /** Seconds since this trip left its first station; negative before it does. */
+  since: number;
 }
 
 /** One line's timetable. Every position is a pure function of the time of day. */
@@ -111,7 +122,7 @@ export class LineTimetable {
     this.trains = Array.from({ length: this.fleet }, (_, i) => ({
       id: `${line.name.split(" ")[0]} ${String(i + 1).padStart(2, "0")}`,
       line, running: false, dir: 1, d: first.d, v: 0, a: 0, phase: "stopped", door: 0, crossing: false,
-      from: first, to: last, last: first, next: last, nextIn: 0, endIn: 0,
+      from: first, to: last, last: first, next: last, nextIn: 0, endIn: 0, since: 0,
     }));
   }
 
@@ -157,6 +168,7 @@ export class LineTimetable {
     t.next = next.station;
     t.nextIn = next.arrive - u;
     t.endIn = this.runTime - u;
+    t.since = u;
     t.crossing = false;
     const moving = u - here.depart;
     if (moving < 0) {
@@ -183,6 +195,7 @@ export class LineTimetable {
       this.halt(t, end.d, "stopped", doorAt(w, DWELL));
       t.last = t.next = end;
       t.nextIn = t.endIn = 0;
+      t.since = this.runTime + w;
       return;
     }
     this.route(t, back);
@@ -190,6 +203,7 @@ export class LineTimetable {
     t.next = this.calls[back][1].station;
     t.nextIn = wait + this.calls[back][1].arrive;
     t.endIn = wait + this.runTime;
+    t.since = -wait;
     if (w < DWELL + R) {
       const m = legMotion(REVERSE_M, w - DWELL, this.m, REVERSE_VMAX);
       t.dir = dir;
@@ -225,25 +239,28 @@ export class LineTimetable {
     t.door = door;
   }
 
-  /** The next trains calling at a station, soonest first. */
-  arrivals(station: Station, time: number, count = 3): { to: Station; in: number }[] {
-    const out: { to: Station; in: number }[] = [];
-    for (const dir of [1, -1] as const) {
-      const calls = this.calls[dir];
-      const call = calls.find((c) => c.station === station);
-      if (!call || call === calls[calls.length - 1]) continue;
-      const h = this.line.headway;
-      const first = SERVICE_START + (dir === 1 ? 0 : (this.cycle / 2) % h);
-      for (const now of [time, time + DAY]) {
-        let k = Math.max(0, Math.ceil((now - call.arrive - first) / h));
-        for (let n = 0; n < count; n++, k++) {
-          const dep = first + k * h;
-          if (dep > SERVICE_END) break;
-          out.push({ to: calls[calls.length - 1].station, in: dep + call.arrive - now });
-        }
+  /** The next trains to leave a station in one direction, soonest first. Past closing time the next day's follow. */
+  runs(station: Station, dir: Direction, time: number, count: number): Run[] {
+    const calls = this.calls[dir];
+    const call = calls.find((c) => c.station === station);
+    const out: Run[] = [];
+    if (!call || call === calls[calls.length - 1]) return out;
+    const h = this.line.headway;
+    const first = dir === 1 ? 0 : this.cycle / 2;
+    const n0 = -Math.floor(first / h);
+    // Last night's trains can still be running after midnight.
+    for (const day of [-DAY, 0, DAY])
+      for (let n = Math.max(n0, Math.ceil((time - day - call.depart - SERVICE_START - first) / h)); out.length < count; n++) {
+        const dep = SERVICE_START + first + n * h;
+        if (dep > SERVICE_END) break;
+        out.push({ began: day + dep, arrive: day + dep + call.arrive, depart: day + dep + call.depart, train: this.trains[((n % this.fleet) + this.fleet) % this.fleet] });
       }
-    }
-    return out.sort((a, b) => a.in - b.in).slice(0, count * 2);
+    return out;
+  }
+
+  /** Seconds until the next trains reach a station. Zero for one standing there. */
+  next(station: Station, dir: Direction, time: number, count: number): number[] {
+    return this.runs(station, dir, time, count).map((r) => Math.max(0, r.arrive - time));
   }
 }
 

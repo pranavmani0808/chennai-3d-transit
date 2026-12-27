@@ -4,6 +4,7 @@ import { toXZ } from "../sim/geo.ts";
 import { platformOf, terminus } from "../sim/platforms.ts";
 import { planTrip, type Trip } from "../sim/fares.ts";
 import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from "../sim/timetable.ts";
+import { tripsBetween, type Ride } from "../sim/trips.ts";
 import { Inside, type Room } from "./inside.ts";
 import type { Quality } from "../render/env.ts";
 import { boxOf, height, spot, width } from "./page.ts";
@@ -43,6 +44,39 @@ export interface Actions {
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const h = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const minutes = (s: number) => (s < 45 ? "less than 1 min" : `${Math.round(s / 60)} min`);
+/** Trains this many seconds apart belong to different days. */
+const OVERNIGHT = 7200;
+const clockAt = (s: number) => {
+  const m = Math.floor(s / 60) % 1440;
+  return `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, "0")} ${m < 720 ? "AM" : "PM"}`;
+};
+/** Change a box to new HTML in place, so scrolling, focus, open lists and a tap in progress all survive. */
+const morph = (box: Element, html: string) => {
+  if ((box as HTMLElement).dataset.html === html) return;
+  (box as HTMLElement).dataset.html = html;
+  const next = document.createElement("div");
+  next.innerHTML = html;
+  sync(box, next);
+};
+const keyOf = (n: Node) => (n instanceof HTMLElement ? n.dataset.key : undefined);
+const sync = (was: Element, now: Element) => {
+  const keys = new Set([...now.childNodes].map(keyOf));
+  for (const o of [...was.childNodes]) if (keyOf(o) && !keys.has(keyOf(o))) o.remove();
+  const old = [...was.childNodes];
+  const count = now.childNodes.length;
+  [...now.childNodes].forEach((n, i) => {
+    const o = old[i];
+    if (!o) was.append(n);
+    else if (o.nodeName !== n.nodeName || keyOf(o) !== keyOf(n)) o.replaceWith(n);
+    else if (n instanceof Element && o instanceof Element) {
+      // Whether a list is open belongs to the person.
+      for (const a of [...o.attributes]) if (a.name !== "open" && !n.hasAttribute(a.name)) o.removeAttribute(a.name);
+      for (const a of n.attributes) if (a.name !== "open" && o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+      sync(o, n);
+    } else if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue;
+  });
+  old.slice(count).forEach((o) => o.remove());
+};
 const short = (name: string) => name.replace(/^Chennai International /, "").replace(/ Metro$/, "");
 
 const press = (sel: string, on: (b: HTMLElement) => boolean) => document.querySelectorAll<HTMLElement>(sel).forEach((b) => b.setAttribute("aria-pressed", String(on(b))));
@@ -86,6 +120,7 @@ export class Ui {
     const foot = $("#credits");
     new ResizeObserver(() => document.documentElement.style.setProperty("--foot", `${foot.offsetHeight}px`)).observe(foot);
     this.wireTicket();
+    this.wireNext();
     this.wireControls(quality);
     this.wireMap();
     this.card.addEventListener("click", (e) => this.onCard(e));
@@ -126,6 +161,109 @@ export class Ui {
     });
   }
 
+  private wireNext() {
+    const [at, to, when] = ["#next-at", "#next-to", "#next-when"].map((s) => $<HTMLSelectElement>(s));
+    const stations = this.stationOptions(true);
+    at.innerHTML = `<option value="">Choose a station</option>${stations}`;
+    to.innerHTML = `<option value="">Any station</option>${stations}`;
+    const hour = (n: number) => clockAt(n * 3600).replace(":00", "");
+    when.innerHTML = `<option value="">In the next hour</option>${Array.from({ length: 19 }, (_, i) => `<option value="${i + 5}">${hour(i + 5)} to ${hour(i + 6)}</option>`).join("")}`;
+    at.onchange = to.onchange = when.onchange = () => (this.sinceText = 1);
+    const ways = this.tables.flatMap((t) => ([1, -1] as const).map((dir) => `<option value="${t.line.id}${dir}">${t.line.name} to ${h(short(terminus(t.line.stations[0], dir).name))}</option>`));
+    $("#track-way").innerHTML = `<option value="">All trains</option>${ways.join("")}`;
+    $("#track-way").onchange = () => (this.sinceText = 1);
+    $("#next-close").onclick = $("#track-close").onclick = () => this.openTab("none");
+    for (const id of ["#next", "#track"])
+      $(id).addEventListener("click", (e) => {
+        const name = (e.target as HTMLElement).closest<HTMLElement>("[data-train]")?.dataset.train;
+        const train = this.tables.flatMap((t) => t.trains).find((t) => t.id === name);
+        if (!train?.running) return;
+        this.act.select({ train });
+        this.act.follow(train);
+        this.fillCard();
+      });
+  }
+
+  /** The trains from one station to another in the chosen hour. */
+  private journeys(from: string, to: string): string {
+    if (from === to) return "<p>Choose two different stations.</p>";
+    const when = $<HTMLSelectElement>("#next-when").value;
+    const now = this.clock.time;
+    const start = when ? Number(when) * 3600 : now;
+    const trips = tripsBetween(this.net, this.tables, from, to, start, 3600);
+    if (!trips.length) return "<p>No trains go there.</p>";
+    const later = trips[0][0].leave >= start + 3600;
+    const rows = trips.map((rides) => {
+      const [first, last] = [rides[0], rides[rides.length - 1]];
+      return `<details data-key="${from} ${to} ${first.run.began}"><summary><div><b>${clockAt(first.leave)}</b> to <b>${clockAt(last.arrive)}</b> <span>${Math.round((last.arrive - first.leave) / 60)} min${rides.length > 1 ? `, ${rides.length - 1} change${rides.length > 2 ? "s" : ""}` : ""}</span></div></summary>${rides.map((r, i) => this.ride(r, now, i > 0)).join("")}</details>`;
+    });
+    return `<p class="kind">${later ? "No trains in this hour. The next one:" : `${trips.length} train${trips.length > 1 ? "s" : ""}. Tap one for its stops.`}</p>${rows.join("")}`;
+  }
+
+  /** One train of a journey, with the stops on the way. */
+  private ride(r: Ride, now: number, change: boolean): string {
+    const { line } = r.from;
+    const calls = this.tables.find((t) => t.line === line)!.calls[r.dir];
+    const [a, b] = [r.from.index, r.to.index].sort((x, y) => x - y);
+    const on = line.stations.slice(a, b + 1);
+    if (r.dir < 0) on.reverse();
+    const t = r.run.train;
+    const begun = (((now - t.since - r.run.began) % 86400) + 86400) % 86400;
+    const running = t.running && t.dir === r.dir && (begun < 5 || begun > 86395);
+    return `<p class="way"><i class="dot" style="--c:${line.colour}"></i>${change ? "Change to the " : ""}${line.name} to <b>${h(short(terminus(r.from, r.dir).name))}</b></p>
+      <ol class="stops" style="--c:${line.colour}">${on.map((s) => {
+        const c = calls.find((x) => x.station === s);
+        return `<li${c ? "" : ' class="skip"'}><span>${h(s.name)}</span><b>${c ? clockAt(r.run.began + (s === r.from ? c.depart : c.arrive)) : "Doesn't stop"}</b></li>`;
+      }).join("")}</ol>${running ? `<button type="button" data-train="${t.id}">Track this train</button>` : ""}`;
+  }
+
+  /** Every running train, to pick one to follow. */
+  private trainList(): string {
+    const way = $<HTMLSelectElement>("#track-way").value;
+    const groups = this.tables.flatMap((t) => ([1, -1] as const).filter((dir) => !way || way === `${t.line.id}${dir}`).map((dir) => {
+      const end = terminus(t.line.stations[0], dir);
+      const list = t.trains.filter((x) => x.running && x.to === end).sort((a, b) => a.endIn - b.endIn);
+      return list.length ? `<section data-key="${t.line.id}${dir}"><p class="way"><i class="dot" style="--c:${t.line.colour}"></i>${t.line.name} to <b>${h(short(end.name))}</b></p>${list.map((x) => `<button type="button" data-key="${x.id}" data-train="${x.id}" aria-pressed="${this.act.watching() === x}"><b>${x.phase === "moving" ? `Next stop ${h(x.next.name)}` : `At ${h(x.last.name)}`}</b><span>${x.phase === "turning" ? "Turning round" : x.next === x.last ? "Trip ends here" : `${x.phase === "moving" ? "" : `Next stop ${h(x.next.name)}, `}${minutes(x.nextIn)}`}</span></button>`).join("")}</section>` : "";
+    }));
+    return groups.join("") || "<p>No trains now. Service runs from about 5 AM to 11 PM.</p>";
+  }
+
+  /** Every station once, under the first of its lines. */
+  private stationOptions(unopened: boolean): string {
+    const seen = new Set<string>();
+    return this.net.lines
+      .map((l) => `<optgroup label="${l.name}">${l.stations.filter((s) => (s.stop || unopened) && !seen.has(s.id) && seen.add(s.id)).map((s) => `<option value="${s.id}"${s.stop ? "" : " disabled"}>${h(s.name)}${s.stop ? "" : " (not open yet)"}</option>`).join("")}</optgroup>`)
+      .join("");
+  }
+
+  /** Open the next trains, at the station already in view or the one the person started from. */
+  private openNext(): void {
+    const at = $<HTMLSelectElement>("#next-at");
+    $<HTMLSelectElement>("#next-to").value = "";
+    at.value = (this.picked && "station" in this.picked ? this.picked.station : at.value || this.start) ?? "";
+    this.openTab("next");
+    if (!at.value) at.focus();
+  }
+
+  /** The next five trains each way at a station. */
+  private nextTrains(id: string): string {
+    const here = this.net.byId.get(id)!.filter((s) => s.stop);
+    if (!here.length) return "<p>Not open yet. Trains pass without stopping.</p>";
+    const now = this.clock.time;
+    let running = false;
+    const rows = here.flatMap((s) => ([1, -1] as const).map((dir) => {
+      const all = this.tables.find((t) => t.line === s.line)!.next(s, dir, now, 5);
+      if (!all.length) return "";
+      const closed = all[0] > OVERNIGHT;
+      running ||= !closed;
+      const tonight = closed ? all : all.filter((t) => t < OVERNIGHT);
+      const say = closed ? "First trains" : tonight.length < all.length ? "Last trains tonight" : "";
+      return `<li><p><i class="dot" style="--c:${s.line.colour}"></i>${s.line.name} to <b>${h(short(terminus(s, dir).name))}</b>${say && ` <em>${say}</em>`}</p>
+        <ol>${tonight.map((t) => `<li>${closed ? "" : `<b>${t < 45 ? "now" : `${Math.round(t / 60)} min`}</b>`}<span>${clockAt(now + t)}</span></li>`).join("")}</ol></li>`;
+    })).join("");
+    return `<p class="kind">${running ? "Next trains" : "No trains now. Service runs from about 5 AM to 11 PM."}</p><ul class="next">${rows}</ul>`;
+  }
+
   /** Open the ticket panel, asking only for what isn't known. */
   private openTicket(trip: { from?: string; to?: string }): void {
     const [from, to] = [$<HTMLSelectElement>("#from"), $<HTMLSelectElement>("#to")];
@@ -155,10 +293,7 @@ export class Ui {
     const say = (s: string) => ($("#where-say").textContent = s);
     const here = $<HTMLSelectElement>("#here");
     const locate = $<HTMLButtonElement>("#locate");
-    const seen = new Set<string>();
-    here.innerHTML = this.net.lines
-      .map((l) => `<optgroup label="${l.name}">${l.stations.filter((s) => s.stop && !seen.has(s.id) && seen.add(s.id)).map((s) => `<option value="${s.id}">${h(s.name)}</option>`).join("")}</optgroup>`)
-      .join("");
+    here.innerHTML = this.stationOptions(false);
     const go = (id: string) => {
       box.close();
       this.start = id;
@@ -276,6 +411,7 @@ export class Ui {
     document.querySelectorAll<HTMLElement>("button[data-tab]").forEach((b) => (b.onclick = () => {
       if (document.body.dataset.tab === b.dataset.tab) this.openTab("none");
       else if (b.dataset.tab === "ticket") this.openTicket({});
+      else if (b.dataset.tab === "next") this.openNext();
       else this.openTab(b.dataset.tab!);
     }));
   }
@@ -297,6 +433,7 @@ export class Ui {
   show(p: Picked): void {
     this.picked = p;
     if (p && this.sheets) this.openTab("none");
+    if (p && "station" in p) $<HTMLSelectElement>("#next-at").value = p.station;
     this.card.hidden = !p;
     this.card.scrollTop = 0;
     const here = p && "station" in p ? this.net.byId.get(p.station)! : [];
@@ -368,22 +505,7 @@ export class Ui {
       return `<button type="button" data-line="${s.line.id}" data-dir="${dir}" aria-pressed="${on}" style="--c:${s.line.colour}"><b>${h(to)}</b><span>${this.doing(s, dir)}</span></button>`;
     }).join("");
     const box = $("#platforms");
-    if (box.dataset.html !== html) {
-      const held = document.activeElement?.parentElement === box ? [...box.children].indexOf(document.activeElement!) : -1;
-      box.dataset.html = html;
-      // Changing the words only, so a tap in progress still counts.
-      if (box.children.length !== rows.length) box.innerHTML = html;
-      else {
-        const next = document.createElement("div");
-        next.innerHTML = html;
-        [...box.children].forEach((b, i) => {
-          const n = next.children[i] as HTMLElement;
-          for (const a of n.attributes) b.setAttribute(a.name, a.value);
-          [...b.children].forEach((c, k) => c.textContent !== n.children[k].textContent && (c.textContent = n.children[k].textContent));
-        });
-      }
-      if (held >= 0) (box.children[held] as HTMLElement).focus();
-    }
+    morph(box, html);
     const tall = `${box.offsetHeight}`;
     if (box.dataset.tall !== tall) {
       box.dataset.tall = tall;
@@ -418,8 +540,8 @@ export class Ui {
 
   /** Such as "now, 6, 12 min", or nothing when no train is due. */
   private nextTimes(s: Station, to: Station, count = 3): string {
-    const next = this.tables.find((t) => t.line === s.line)!.arrivals(s, this.clock.time).filter((a) => a.to === to && a.in < 7200);
-    const times = next.slice(0, count).map((a) => (a.in < 45 ? "now" : String(Math.round(a.in / 60))));
+    const next = this.tables.find((t) => t.line === s.line)!.next(s, to === terminus(s, 1) ? 1 : -1, this.clock.time, count).filter((t) => t < OVERNIGHT);
+    const times = next.map((t) => (t < 45 ? "now" : String(Math.round(t / 60))));
     return times.length ? `${times.join(", ")}${times[times.length - 1] === "now" ? "" : " min"}` : "";
   }
 
@@ -428,17 +550,40 @@ export class Ui {
     if (!p) return;
     if ("train" in p) {
       if (!p.train.running) return this.act.select(null);
-      this.paint(this.trainCard(p.train));
-    } else this.paint(this.stationCard(p.station));
+      {
+      morph(this.card, this.trainCard(p.train));
+      this.showStop(p.train);
+    }
+    } else morph(this.card, this.stationCard(p.station));
   }
 
-  /** Rewrite only when something changed, so a button isn't replaced mid-tap. */
-  private paint(html: string) {
-    if (this.card.dataset.html === html) return;
-    const focused = (document.activeElement as HTMLElement | null)?.dataset?.act;
-    this.card.dataset.html = html;
-    this.card.innerHTML = html;
-    if (focused) this.card.querySelector<HTMLElement>(`[data-act="${focused}"]`)?.focus();
+  /** Bring the train's place in its list of stops into view when it moves on. */
+  private showStop(t: TrainState): void {
+    const list = this.card.querySelector<HTMLElement>(".run .stops");
+    const row = list?.querySelector<HTMLElement>(".here, .soon");
+    const key = `${t.id} ${t.to.id} ${row?.innerText.split("\n")[0]}`;
+    if (!list?.offsetHeight || !row || list.dataset.at === key) return;
+    list.dataset.at = key;
+    list.scrollTop = row.offsetTop - list.offsetTop - 34;
+  }
+
+  /** Every stop of a train's trip: passed, here, and still to come. */
+  private stopList(t: TrainState): string {
+    const calls = this.tables.find((x) => x.line === t.line)!.calls[t.to.d > t.from.d ? 1 : -1];
+    const began = this.clock.time - t.since;
+    const on = t.line.stations.filter((s) => s.index >= Math.min(t.from.index, t.to.index) && s.index <= Math.max(t.from.index, t.to.index));
+    if (t.to.index < t.from.index) on.reverse();
+    let soon = false;
+    return on.map((s) => {
+      const c = calls.find((x) => x.station === s);
+      if (!c) return `<li class="skip"><span>${h(s.name)}</span><b>Doesn't stop</b></li>`;
+      const others = this.net.byId.get(s.id)!.filter((o) => o.line !== t.line && o.stop).map((o) => o.line.name);
+      const here = t.phase === "stopped" && t.last === s;
+      const past = !here && t.since > c.arrive;
+      const next = !here && !past && !soon;
+      soon ||= next;
+      return `<li class="${here ? "here" : past ? "past" : next ? "soon" : ""}"><span>${h(s.name)}${others.length ? `<small>Change for the ${others.join(", ")}</small>` : ""}</span><i>${here ? "Here now" : past ? "Passed" : minutes(c.arrive - t.since)}</i><b>${clockAt(began + c.arrive)}</b></li>`;
+    }).join("");
   }
 
   private trainCard(t: TrainState): string {
@@ -454,9 +599,10 @@ export class Ui {
       <p>${status}</p>
       <div class="route" style="--c:${line.colour}"><i style="transform:scaleX(${done.toFixed(2)})"></i></div>
       <dl><dt>Next stop<b>${h(t.next.name)}</b></dt><dd>${minutes(t.nextIn)}</dd>
-      ${t.next === t.to ? "" : `<dt>Last stop<b>${h(t.to.name)}</b></dt><dd>${minutes(t.endIn)}</dd>`}
-      ${joins.map((s) => `<dt>Change for the ${this.net.byId.get(s.id)!.filter((o) => o.line !== line).map((o) => o.line.name).join(", ")}<b>${h(s.name)}</b></dt><dd>${minutes(this.reach(t, s))}</dd>`).join("")}</dl>
+      ${t.next === t.to ? "" : `<dt class="brief-row">Last stop<b>${h(t.to.name)}</b></dt><dd class="brief-row">${minutes(t.endIn)}</dd>`}
+      ${joins.map((s) => `<dt class="brief-row">Change for the ${this.net.byId.get(s.id)!.filter((o) => o.line !== line).map((o) => o.line.name).join(", ")}<b>${h(s.name)}</b></dt><dd class="brief-row">${minutes(this.reach(t, s))}</dd>`).join("")}</dl>
       <div class="acts"><button type="button" class="primary" data-act="${watching ? "release" : "follow"}">${watching ? "Stop following" : "Follow train"}</button><button type="button" data-act="cab">Cab view</button><button type="button" data-act="next">Next train</button></div>
+      <details class="run"${this.sheets ? "" : " open"}><summary>All stops and times</summary><ol class="stops" style="--c:${line.colour}">${this.stopList(t)}</ol></details>
       <p class="note">Timetable estimate, not live tracking.</p>`;
   }
 
@@ -469,20 +615,11 @@ export class Ui {
   private stationCard(id: string): string {
     const here = this.net.byId.get(id)!;
     const [s] = here;
-    const rows = here.flatMap((st) => {
-      if (!st.stop) return [];
-      return [1, -1].map((dir) => {
-        const to = terminus(st, dir);
-        const times = to === st ? "" : this.nextTimes(st, to);
-        return times && `<dt><i class="dot" style="--c:${st.line.colour}"></i>${st.line.name} to<b>${h(short(to.name))}</b></dt><dd>${times}</dd>`;
-      });
-    });
-    const body = !here.some((x) => x.stop) ? "<p>Not open yet. Trains pass without stopping.</p>" : rows.join("") ? `<p class="kind">Next trains</p><dl>${rows.join("")}</dl>` : "<p>No trains now. Service runs from about 5 AM to 11 PM.</p>";
     return `<header><div><p class="kind">${here.map((x) => `<i class="dot" style="--c:${x.line.colour}"></i>`).join("")}${here.length > 1 ? "Change lines here" : `${s.line.name}, ${s.underground ? "underground" : "elevated"}`}</p>
       <h2>${h(s.name)}</h2>${s.nameTa ? `<p lang="ta">${h(s.nameTa)}</p>` : ""}</div><button type="button" class="close" data-act="close" aria-label="Close">✕</button></header>
       ${this.nearest?.id === id ? `<p class="near">Nearest to you, about ${this.nearest.km < 1 ? `${Math.max(1, Math.round(this.nearest.km * 10)) * 100} m` : `${this.nearest.km.toFixed(1)} km`} away in a straight line</p>` : ""}
-      <div class="more">${body}</div>
-      ${here.some((x) => x.stop) ? `<div class="acts"><button type="button" class="primary" data-act="from">Ticket from here</button><button type="button" data-act="to">Ticket to here</button>${!this.below && here.some((x) => x.underground && x.stop) ? `<button type="button" data-act="inside">See inside</button>` : ""}</div>` : ""}
+      <div class="more">${this.nextTrains(id)}</div>
+      ${here.some((x) => x.stop) ? `<div class="acts"><button type="button" class="primary" data-act="from">Ticket from here</button><button type="button" data-act="to">Ticket to here</button><button type="button" class="brief" data-act="trains">Next 5 trains</button>${!this.below && here.some((x) => x.underground && x.stop) ? `<button type="button" data-act="inside">See inside</button>` : ""}</div>` : ""}
       <p class="note more">Timetable estimate, not live tracking.</p>`;
   }
 
@@ -495,6 +632,7 @@ export class Ui {
       this.goInside(this.net.byId.get(p.station)!);
       return this.fillCard();
     }
+    if (act === "trains") return this.openNext();
     if ("station" in p) {
       this.openTicket({ [act]: p.station });
       return;
@@ -623,7 +761,7 @@ export class Ui {
   /** How far the open sheet pushes the middle of the free view up, in pixels. Zero where panels sit at the sides. */
   private lift(): number {
     if (!this.sheets) return 0;
-    const sheet = this.card.hidden ? ["#ticket", "#map"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
+    const sheet = this.card.hidden ? ["#ticket", "#next", "#track", "#map"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
     if (!sheet) return 0;
     const middle = (boxOf($("#top")).bottom + boxOf(sheet).top) / 2;
     return Math.max(0, height() / 2 - middle);
@@ -636,8 +774,7 @@ export class Ui {
     this.sinceText = 0;
     this.act.lift(this.lift());
     const s = this.clock.time;
-    const hour = Math.floor(s / 3600);
-    $("#clock time").textContent = `${hour % 12 || 12}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+    $("#clock time").textContent = clockAt(s);
     $("#mode").textContent = this.clock.live ? "Now" : this.clock.paused ? "Paused" : this.clock.speed === 1 ? "" : `${this.clock.speed}x`;
     const c = this.clock;
     press("#live", () => c.live);
@@ -650,6 +787,13 @@ export class Ui {
     if ($("#per-line").dataset.html !== list) $("#per-line").innerHTML = $("#per-line").dataset.html = list;
     $("#closed").hidden = total > 0 || (s >= SERVICE_START && s <= SERVICE_END);
     if (!this.card.hidden) this.fillCard();
+    const tab = document.body.dataset.tab;
+    const note = '<p class="note">Timetable estimate, not live tracking.</p>';
+    if (tab === "next") {
+      const [at, to] = [$<HTMLSelectElement>("#next-at").value, $<HTMLSelectElement>("#next-to").value];
+      $("#ask-when").hidden = !to;
+      morph($("#next-list"), !at ? "" : (to ? this.journeys(at, to) : this.nextTrains(at)) + note);
+    } else if (tab === "track") morph($("#track-list"), this.trainList() + note);
     this.drawInside();
     this.drawMap();
   }

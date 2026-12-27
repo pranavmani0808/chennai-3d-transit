@@ -26,6 +26,7 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 - `pipeline/bake_*`: exports the coaches and stations and bakes their soft shading in Blender (`npm run bake`).
   Run it again after changing either model; it needs `pip install bpy`.
 - `src/render/trackside.ts`, `src/render/signals.ts`: rail fastenings, overhead power lines and the platform signals, all original.
+- `src/sim/trips.ts`: every train between two stations in an hour, with connections.
 - `src/ui/page.ts`: keeps every panel on screen when Safari is left magnified.
 - `src/render/hall.ts`, `src/sim/crowd.ts`: the 3D platform hall of an underground station and its sample passengers. The live trains are lent to it while it is open.
 - `pipeline/entrance.py`: models the street entrance of the underground stations in Blender (`npm run entrance`).
