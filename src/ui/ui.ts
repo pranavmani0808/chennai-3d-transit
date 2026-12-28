@@ -13,6 +13,7 @@ import type { Quality } from "../render/env.ts";
 import { current, nameIn, nameOf, onLang, say, setLang, tr, type Lang } from "./lang.ts";
 import { drawNetwork } from "./map.ts";
 import { boxOf, height, spot, width } from "./page.ts";
+import { LastTrain } from "./last.ts";
 import { voice } from "./voice.ts";
 
 /** Farther than this from every station (km), someone is not in Chennai. */
@@ -135,6 +136,10 @@ export class Ui {
     // The credits wrap on narrow screens, so the tabs sit on their real height.
     const foot = $("#credits");
     new ResizeObserver(() => document.documentElement.style.setProperty("--foot", `${foot.offsetHeight}px`)).observe(foot);
+    this.last = new LastTrain(net, tables, clockAt, (from, to) => {
+      $<HTMLSelectElement>("#to").value = to;
+      this.openTicket({ from, to });
+    });
     this.wireTicket();
     document.querySelectorAll<HTMLElement>("[data-way]").forEach((b) => (b.onclick = () => void this.setWay(b.dataset.way as "station" | "door")));
     this.wireNext();
@@ -431,6 +436,7 @@ export class Ui {
     box.showModal();
   }
 
+  private readonly last: LastTrain;
   private door: Promise<DoorToDoor> | null = null;
 
   /** Between stations, or from any place to any other. The places load the first time they are wanted. */
@@ -444,6 +450,7 @@ export class Ui {
       now: () => this.clock.time,
       clockAt,
       far: FAR,
+      last: (from, to, reach) => this.last.html(from, to, reach),
       ticket: (from, to) => {
         this.start = from;
         $<HTMLSelectElement>("#from").value = from;
@@ -475,6 +482,7 @@ export class Ui {
       </div>
       <h3>${tr("How to get there")}</h3>
       <ol class="steps">${this.directions(trip.legs).join("")}</ol>
+      ${this.last.html(from, to)}
       <div class="acts"><button type="button" class="primary" data-trip="new">${tr("New trip")}</button><button type="button" data-trip="back">${tr("Return trip")}</button>${voice.works ? `<button type="button" data-trip="listen">${tr("Listen")}</button>` : ""}</div>
       <p class="note">${tr("One adult, full fare by distance. Mobile QR tickets are reported to cost 20% less. Platform numbers come from public guides, so check the station signs.")}</p>`;
     $("#trip").hidden = true;

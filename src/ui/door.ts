@@ -17,6 +17,8 @@ export interface Doors {
   clockAt(s: number): string;
   /** Open the station-to-station ticket. */
   ticket(from: string, to: string): void;
+  /** The last train for a trip, for someone this many seconds from the first platform. */
+  last(from: string, to: string, reach: number): string;
   /** Farther than this from every station is not Chennai (km). */
   far: number;
 }
@@ -219,6 +221,6 @@ export class DoorToDoor {
       <ol class="steps">${hop(trip.start, h(nameOf(trip.from)))}${trip.rides.map((r) => {
         const no = platformOf(r.from, r.dir);
         return `<li style="--c:${r.from.line.colour}"><b class="do">${tr("{line} to {end}", { line: tr(r.from.line.name), end: h(nameOf(terminus(r.from, r.dir))) })}</b>${tr(no ? "Leaves {s} at {t}, Platform {n}." : "Leaves {s} at {t}.", { s: h(nameOf(r.from)), t: at(r.leave), n: no ?? "" })} ${tr("Get off at {s} at {t}.", { s: h(nameOf(r.to)), t: at(r.arrive) })}</li>`;
-      }).join("")}${hop(trip.end, h(nameOf(to)))}</ol><p class="note">${tr(direct.walk ? "Walking the whole way: about {t}." : "Straight there by auto or bus: about {t}.", { t: mins(direct.seconds) })}</p>${acts(true)}${note}`;
+      }).join("")}${hop(trip.end, h(nameOf(to)))}</ol><p class="note">${tr(direct.walk ? "Walking the whole way: about {t}." : "Straight there by auto or bus: about {t}.", { t: mins(direct.seconds) })}</p>${this.on.last(trip.from.id, trip.to.id, trip.start.seconds)}${acts(true)}${note}`;
   }
 }

@@ -1342,6 +1342,52 @@ groups.door = async () => {
   });
 };
 
+groups.last = async () => {
+  for (const [kind, base, extra] of [["laptop", DESK, ""], ["phone", PHONE, ""], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&lang=ta"]]) {
+    await check(`last train, ${kind}: says when to leave, reminds in time, and gives a calendar alarm`, async () => {
+      const ta = kind.includes("Tamil");
+      const page = await open(`t=12:00&view=simple${extra}`, base, (p) => p.clock.install({ time: new Date("2026-12-28T20:00:00+05:30") }));
+      const ticket = async () => {
+        await page.click('button[data-tab="ticket"]:visible');
+        await page.selectOption("#from", "guindy"); await page.selectOption("#to", "egmore"); await page.click('#trip [type="submit"]');
+      };
+      await ticket();
+      const said = await text(page, ".last");
+      const [, hour, minute] = said.match(/(\d+):(\d\d) PM/);
+      assert.ok(Number(hour) >= 10, said);
+      if (ta) assert.doesNotMatch(said.replace(/[AP]M/g, ""), /[A-Za-z]{3,}/);
+      else assert.match(said, /Leave by \d+:\d\d PM for the last train\. It leaves Guindy at/);
+      const [file] = await Promise.all([page.waitForEvent("download"), page.click('[data-last="calendar"]')]);
+      const ics = (await import("node:fs")).readFileSync(await file.path(), "utf8");
+      const utc = new Date(Date.UTC(2026, 11, 28, Number(hour) + 12 - 5, Number(minute) - 30)).toISOString().replace(/[-:]/g, "").slice(0, 13);
+      assert.match(ics, new RegExp(`DTSTART:${utc}\\d\\dZ[\\s\\S]*TRIGGER:-PT15M[\\s\\S]*END:VCALENDAR`));
+      await page.click('[data-last="remind"]');
+      assert.equal(await page.getAttribute('[data-last="remind"]', "aria-pressed"), "true");
+      await layout(page);
+      await page.locator(".last").scrollIntoViewIfNeeded(); await shot(page, `last-ticket-${kind.replaceAll(" ", "-")}`);
+      assert.equal(await page.locator("#remind").isVisible(), false, "too early to remind");
+      // Come back later that evening, on a fresh page.
+      await page.clock.setSystemTime(new Date(Date.UTC(2026, 11, 28, Number(hour) + 12 - 5, Number(minute) - 30 - 20)));
+      await page.reload(); await page.waitForSelector("#remind:not([hidden])"); await page.waitForTimeout(1200);
+      const now = await text(page, "#remind");
+      assert.match(now, ta ? /கடைசி ரயிலுக்கு/ : /Leave by \d+:\d\d PM for the last train from Guindy to Egmore\. (19|20|21) min left/);
+      const r = await page.locator("#remind").boundingBox();
+      assert.ok(r.x >= 0 && r.x + r.width <= base.viewport.width, "reminder fits");
+      await shot(page, `last-remind-${kind.replaceAll(" ", "-")}`);
+      await page.click('[data-remind="show"]');
+      assert.match(await text(page, "#fare"), /₹/);
+      await page.click('[data-remind="stop"]');
+      assert.equal(await page.locator("#remind").isVisible(), false);
+      assert.equal(await page.evaluate(() => localStorage.getItem("last")), null);
+      await page.clock.setSystemTime(new Date("2026-12-29T00:20:00+05:30"));
+      await page.reload(); await ticket();
+      if (!ta) assert.match(await text(page, ".last"), /too late for tonight/);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+};
+
 const only = process.argv[2];
 const queue = Object.entries(groups).filter(([n]) => !only || n === only);
 const work = async () => {

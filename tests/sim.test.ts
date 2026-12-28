@@ -1,4 +1,4 @@
-import { tripsBetween } from "../src/sim/trips.ts";
+import { lastTrip, tripsBetween, untilTonight } from "../src/sim/trips.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -11,6 +11,18 @@ import { ACCEL, DECEL, LineTimetable, SERVICE_END, SERVICE_START, TURNAROUND, VM
 const net = buildNetwork(JSON.parse(readFileSync(new URL("../public/data/metro.json", import.meta.url), "utf8")));
 const tables = net.lines.map((l) => new LineTimetable(l));
 const yellow = tables[2];
+
+test("the last trip really is the last: it gets there, and nothing later does", () => {
+  for (const [from, to] of [["guindy", "egmore"], ["poonamallee-bypass", "chennai-international-airport"], ["wimco-nagar-depot", "st-thomas-mount"], ["vadapalani", "central"]]) {
+    const last = lastTrip(net, tables, from, to)!;
+    assert.ok(last[0].leave > 21 * 3600 && last.at(-1)!.arrive < 26 * 3600, `${from}: ${last[0].leave / 3600}`);
+    const later = tripsBetween(net, tables, from, to, last[0].leave + 1, 1)[0];
+    assert.ok(later[0].leave > 86400 + 4.9 * 3600, `${from}: another at ${later[0].leave / 3600}`);
+  }
+  assert.equal(untilTonight(23 * 3600, 22 * 3600), 3600);
+  assert.equal(untilTonight(86400 + 600, 300), 300);
+  assert.equal(untilTonight(23 * 3600, 600), -4200);
+});
 
 test("trains move smoothly: no jumps, never too fast, all day and past midnight", () => {
   for (const tt of tables) {

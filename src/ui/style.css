@@ -326,7 +326,7 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   .inside[data-tab="none"] #tabs { visibility: hidden; }
   #trip { grid-template-columns: 1fr 1fr; align-items: end; }
   #fare { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; align-items: start; }
-  #fare .paper { grid-row: 1 / 5; }
+  #fare .paper { grid-row: 1 / 6; }
   #fare h3 { margin: 0; }
 }
 @media (max-width: 360px) {
@@ -340,6 +340,10 @@ dd { margin: 0; text-align: right; align-self: end; font-weight: 600; font-varia
   #per-line .dot { margin-right: 3px; }
   .set { display: grid; grid-template-columns: repeat(3, 1fr); } .set.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } .set.one { grid-template-columns: 1fr; }
 }
+/* The last train, and its reminder. */
+.last { margin: 12px 0; padding: 10px 12px; border-radius: 9px; background: var(--raise); } .last .acts { margin-top: 8px; } .last .note { margin-top: 6px; }
+#remind { z-index: 5; top: var(--gap); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100% - 2 * var(--gap))); display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 8px 10px; padding: 10px 12px; border-color: var(--accent); background: #161c25; }
+#remind p { flex: 1 1 170px; } #remind button { min-height: 40px; } #remind .close { width: 40px; }
 /* From any place to any other. */
 #way { margin-bottom: 10px; }
 /* The ticket itself needs the height; New trip brings the choice back. */

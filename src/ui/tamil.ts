@@ -270,6 +270,23 @@ export const TAMIL: Record<string, string> = {
   "Get off at {s} at {t}.": "{s} நிலையத்தில் {t} மணிக்கு இறங்கவும்.",
   "The places could not load. Check your connection, then open this again.": "இடங்களை ஏற்ற முடியவில்லை. இணைய இணைப்பைச் சரிபார்த்து மீண்டும் திறக்கவும்.",
 
+  // Last train
+  "Leave by {t} for the last train.": "கடைசி ரயிலுக்கு {t} மணிக்குள் புறப்படவும்.",
+  "It leaves {s} at {t}.": "{s} நிலையத்திலிருந்து அது புறப்படும் நேரம் {t}.",
+  "It is too late for tonight's last train.": "இன்றைய கடைசி ரயிலுக்கு நேரம் கடந்துவிட்டது.",
+  "Remind me": "நினைவூட்டு",
+  "Reminder is on": "நினைவூட்டல் உள்ளது",
+  "Add to calendar": "நாட்காட்டியில் சேர்",
+  "The reminder shows while this page is open. The calendar works with the page closed.": "இந்தப் பக்கம் திறந்திருக்கும்போது நினைவூட்டல் தோன்றும். பக்கம் மூடியிருந்தாலும் நாட்காட்டி நினைவூட்டும்.",
+  "Leave by {t} for the last train from {a} to {b}.": "{a} முதல் {b} வரை கடைசி ரயிலுக்கு {t} மணிக்குள் புறப்படவும்.",
+  "Leave now for the last train from {a} to {b}.": "{a} முதல் {b} வரை கடைசி ரயிலுக்கு இப்போதே புறப்படவும்.",
+  "{n} min left.": "{n} நிமிடம் உள்ளது.",
+  "Show trip": "பயணத்தைக் காட்டு",
+  "Stop this reminder": "இந்த நினைவூட்டலை நிறுத்து",
+  "Leave soon for the last train.": "கடைசி ரயிலுக்கு விரைவில் புறப்படவும்.",
+  "Leave now for the last train.": "கடைசி ரயிலுக்கு இப்போதே புறப்படவும்.",
+  "Leave for the last train from {a} to {b}": "{a} முதல் {b} வரை கடைசி ரயிலுக்குப் புறப்படவும்",
+
   // Control room
   "Control room": "கட்டுப்பாட்டு அறை",
   Simulation: "பாவனை",

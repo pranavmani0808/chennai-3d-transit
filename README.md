@@ -38,6 +38,7 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 - `src/ui/lang.ts`, `src/ui/tamil.ts`: English and Tamil. English sentences are the keys; `tests/lang.test.ts` fails when one has no Tamil. The Tamil is draft wording and needs a review by a Tamil reader.
 - `src/sim/disrupt.ts`, `src/ui/control.ts`: the control room, a practice copy of the timetable where trains can be delayed and stations closed. It never touches the passenger timetable.
 - `src/sim/door.ts`, `src/ui/door.ts`, `pipeline/build_places.py`: door-to-door trips. Places come from OpenStreetMap (the queries are in `pipeline/*.overpassql`) and load only when wanted. Street distance is the straight distance times 1.3, not a routed path.
+- `src/ui/last.ts`: the last train for a trip, a reminder on the page (kept in localStorage), and a calendar file whose alarm works with the page closed.
 - `src/ui/voice.ts`: spoken guidance with the voices already on the device, off until turned on in Filters.
   `pipeline/build_future.py` and `build_future_city.py` make their data from `data-cache/phase2` and `data-cache/south`; the opening dates and their sources are at the top of the first.
 - `src/vendor/cm3d/`: train and station models from chennai-metro-3d.

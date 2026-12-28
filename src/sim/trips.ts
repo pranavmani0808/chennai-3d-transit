@@ -41,3 +41,11 @@ export function tripsBetween(net: Network, tables: LineTimetable[], from: string
   }
   return out;
 }
+
+/** The night's last trip between two stations, changes included. Times may pass midnight (86400). */
+export function lastTrip(net: Network, tables: LineTimetable[], from: string, to: string): Ride[] | null {
+  return tripsBetween(net, tables, from, to, 20 * 3600, 6 * 3600).filter((t) => t[0].leave < 26 * 3600).at(-1) ?? null;
+}
+
+/** Seconds from now until a time in tonight's service, which runs past midnight. Negative once it has gone. */
+export const untilTonight = (at: number, now: number): number => at - (now < 3 * 3600 ? now + 86400 : now);
