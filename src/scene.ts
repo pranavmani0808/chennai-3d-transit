@@ -26,7 +26,7 @@ import { height, keepWhole, spot, width } from "./ui/page.ts";
 import type { Actions, Light, Picked, Ui } from "./ui/ui.ts";
 
 export interface Engine {
-  actions: Omit<Actions, "view">;
+  actions: Omit<Actions, "view" | "lang">;
   /** Take over from the simple map, showing what it showed. */
   run(picked: Picked, train: TrainState | null): void;
   stop(): void;

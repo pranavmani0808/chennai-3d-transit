@@ -35,6 +35,9 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 - `src/ui/`: panels and labels. `map.ts` is the simple map, which opens first and needs no 3D.
 - `src/main.ts` starts the panels and the simple map; `src/scene.ts` holds the 3D city and loads after them.
 - `src/sim/future.ts`, `src/render/future.ts`: the Phase 2 lines behind "Future metro", kept apart from the open network and loaded only when opened.
+- `src/ui/lang.ts`, `src/ui/tamil.ts`: English and Tamil. English sentences are the keys; `tests/lang.test.ts` fails when one has no Tamil. The Tamil is draft wording and needs a review by a Tamil reader.
+- `src/sim/disrupt.ts`, `src/ui/control.ts`: the control room, a practice copy of the timetable where trains can be delayed and stations closed. It never touches the passenger timetable.
+- `src/ui/voice.ts`: spoken guidance with the voices already on the device, off until turned on in Filters.
   `pipeline/build_future.py` and `build_future_city.py` make their data from `data-cache/phase2` and `data-cache/south`; the opening dates and their sources are at the top of the first.
 - `src/vendor/cm3d/`: train and station models from chennai-metro-3d.
 

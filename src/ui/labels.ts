@@ -3,6 +3,7 @@ import type { Network, Station } from "../sim/network.ts";
 import { endsLine, type FutureShow } from "../sim/future.ts";
 import type { Env } from "../render/env.ts";
 import type { TrainView } from "../render/trains.ts";
+import { nameOf, onLang, tr } from "./lang.ts";
 import { boxOf } from "./page.ts";
 
 /** Station names over the 3D view, plus where the chosen train is going. */
@@ -24,6 +25,15 @@ export class Labels {
     this.tag.className = "train";
     this.tag.hidden = true;
     this.root.append(this.tag);
+    onLang(() => {
+      for (const i of this.items) {
+        i.el.textContent = nameOf(i.s);
+        const hidden = i.el.hidden;
+        i.el.hidden = false;
+        i.w = i.el.offsetWidth;
+        i.el.hidden = hidden;
+      }
+    });
   }
 
   private add(net: Network, opens: (id: string) => number) {
@@ -34,7 +44,7 @@ export class Labels {
       if (named.has(s.name)) continue;
       named.add(s.name);
       const el = document.createElement("div");
-      el.textContent = s.name;
+      el.textContent = nameOf(s);
       el.style.setProperty("--c", s.line.colour);
       this.root.append(el);
       const top = Math.max(...list.map((x) => x.rail));
@@ -80,7 +90,7 @@ export class Labels {
       el.style.transform = `translate(${x}px, ${y}px)`;
     };
     if (train?.state.running) {
-      const text = `To ${train.state.to.name}`;
+      const text = tr("To {s}", { s: nameOf(train.state.to) });
       if (this.tag.textContent !== text) this.tag.textContent = text;
       this.tag.style.setProperty("--c", train.state.line.colour);
       this.tag.hidden = false;

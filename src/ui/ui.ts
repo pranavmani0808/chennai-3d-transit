@@ -7,9 +7,12 @@ import { planTrip, type Trip } from "../sim/fares.ts";
 import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from "../sim/timetable.ts";
 import { tripsBetween, type Ride } from "../sim/trips.ts";
 import { Inside, type Room } from "./inside.ts";
+import type { ControlRoom } from "./control.ts";
 import type { Quality } from "../render/env.ts";
+import { current, nameIn, nameOf, onLang, say, setLang, tr, type Lang } from "./lang.ts";
 import { drawNetwork } from "./map.ts";
 import { boxOf, height, spot, width } from "./page.ts";
+import { voice } from "./voice.ts";
 
 /** Farther than this from every station (km), someone is not in Chennai. */
 const FAR = 30;
@@ -43,13 +46,15 @@ export interface Actions {
   lift(px: number): void;
   /** Show the Phase 2 lines as they would be on a date, or hide them. */
   future(show: FutureShow | null): void;
+  /** Remember the language chosen. */
+  lang(l: Lang): void;
   /** Change between the 3D city and the simple map. */
   view(kind: "3d" | "simple"): void;
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const h = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-const minutes = (s: number) => (s < 45 ? "less than 1 min" : `${Math.round(s / 60)} min`);
+const minutes = (s: number) => (s < 45 ? h(tr("less than 1 min")) : tr("{n} min", { n: Math.round(s / 60) }));
 /** Trains this many seconds apart belong to different days. */
 const OVERNIGHT = 7200;
 const clockAt = (s: number) => {
@@ -83,7 +88,11 @@ const sync = (was: Element, now: Element) => {
   });
   old.slice(count).forEach((o) => o.remove());
 };
-const short = (name: string) => name.replace(/^Chennai International /, "").replace(/ Metro$/, "");
+/** Station and line names in the current language, ready for HTML. */
+const nm = (s: Station) => h(nameOf(s));
+const brief = (s: Station) => h(short(nameOf(s)));
+const ln = (l: { name: string }) => tr(l.name);
+const short = (name: string) => name.replace(/^Chennai International /, "").replace(/ Metro$/, "").replace(/^சென்னை (?=விமான)/, "");
 
 const press = (sel: string, on: (b: HTMLElement) => boolean) => document.querySelectorAll<HTMLElement>(sel).forEach((b) => b.setAttribute("aria-pressed", String(on(b))));
 
@@ -129,6 +138,20 @@ export class Ui {
     this.wireNext();
     this.wireControls(quality);
     this.wireMap();
+    $("#lang").onclick = () => {
+      voice.stop();
+      setLang(current() === "ta" ? "en" : "ta");
+      this.act.lang(current());
+    };
+    document.querySelectorAll<HTMLElement>("[data-control]").forEach((b) => (b.onclick = async () => {
+      if (!this.control) {
+        const { ControlRoom } = await import("./control.ts");
+        this.control ??= new ControlRoom(this.net, this.tables, clockAt);
+      }
+      if (!this.control.open) this.control.show(this.clock.time);
+    }));
+    voice.onChange(() => this.voiceNote());
+    onLang(() => this.relang());
     this.card.addEventListener("click", (e) => this.onCard(e));
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.act.select(null);
@@ -137,10 +160,6 @@ export class Ui {
 
   private wireTicket() {
     const [from, to] = [$<HTMLSelectElement>("#from"), $<HTMLSelectElement>("#to")];
-    const options = this.net.lines
-      .map((l) => `<optgroup label="${l.name}">${l.stations.map((s) => `<option value="${s.id}"${s.stop ? "" : " disabled"}>${h(s.name)}${s.stop ? "" : " (not open yet)"}</option>`).join("")}</optgroup>`)
-      .join("");
-    from.innerHTML = to.innerHTML = `<option value="">Choose a station</option>${options}`;
     $("#ticket-close").onclick = () => this.openTab("none");
     $("#change-from").onclick = () => {
       this.start = null;
@@ -150,7 +169,7 @@ export class Ui {
     $("#trip").onsubmit = (e) => {
       e.preventDefault();
       const missing = !from.value ? from : !to.value ? to : null;
-      $("#trip-say").textContent = missing ? "Choose a station." : from.value === to.value ? "Choose two different stations." : "";
+      $("#trip-say").textContent = missing ? tr("Choose a station.") : from.value === to.value ? tr("Choose two different stations.") : "";
       if (missing) return missing.focus();
       if (from.value !== to.value) this.showFare(from.value, to.value);
     };
@@ -159,7 +178,8 @@ export class Ui {
       if (act === "back") {
         [from.value, to.value] = [to.value, from.value];
         this.showFare(from.value, to.value);
-      } else if (act === "new") {
+      } else if (act === "listen") voice.speak(this.spoken());
+      else if (act === "new") {
         to.value = "";
         this.askTrip();
         to.focus();
@@ -167,16 +187,81 @@ export class Ui {
     });
   }
 
+  /** Fill every list of choices in the current language, keeping what was chosen. */
+  private fillOptions() {
+    const put = (id: string, html: string) => {
+      const box = $<HTMLSelectElement>(id);
+      const was = box.value;
+      box.innerHTML = html;
+      box.value = was;
+    };
+    const none = `<option value="">${tr("Choose a station")}</option>`;
+    const closed = (s: Station) => (s.stop ? "" : ` ${tr("(not open yet)")}`);
+    const all = this.net.lines.map((l) => `<optgroup label="${ln(l)}">${l.stations.map((s) => `<option value="${s.id}"${s.stop ? "" : " disabled"}>${nm(s)}${closed(s)}</option>`).join("")}</optgroup>`).join("");
+    put("#from", none + all);
+    put("#to", none + all);
+    const once = this.stationOptions(true);
+    put("#next-at", none + once);
+    put("#next-to", `<option value="">${tr("Any station")}</option>${once}`);
+    const hour = (n: number) => clockAt(n * 3600).replace(":00", "");
+    put("#next-when", `<option value="">${tr("In the next hour")}</option>${Array.from({ length: 19 }, (_, i) => `<option value="${i + 5}">${tr("{a} to {b}", { a: hour(i + 5), b: hour(i + 6) })}</option>`).join("")}`);
+    const ways = this.tables.flatMap((t) => ([1, -1] as const).map((dir) => `<option value="${t.line.id}${dir}">${tr("{line} to {end}", { line: ln(t.line), end: brief(terminus(t.line.stations[0], dir)) })}</option>`));
+    put("#track-way", `<option value="">${tr("All trains")}</option>${ways.join("")}`);
+    if ($("#here").children.length) put("#here", this.stationOptions(false));
+  }
+
+  /** Say everything again in the language just chosen. */
+  private relang() {
+    this.fillOptions();
+    const b = $("#lang");
+    b.textContent = current() === "ta" ? "EN" : "தமிழ்";
+    b.lang = current() === "ta" ? "en" : "ta";
+    b.setAttribute("aria-label", current() === "ta" ? "English" : "தமிழில் காட்டு");
+    $("#inside").style.setProperty("--sample", `"${tr("Sample station, not the exact layout")}"`);
+    $("#flat").textContent = tr(this.flat ? "3D view" : "2D view");
+    if (this.trip && !$("#fare").hidden) this.showFare(this.trip.from, this.trip.to);
+    if (this.start) $("#known b").textContent = nameOf(this.net.byId.get(this.start)![0]);
+    if (this.future) this.fillFuture();
+    $("#future-at").hidden = true;
+    $("#trip-say").textContent = $("#where-say").textContent = "";
+    $("#chip-say").textContent = tr(this.notice);
+    this.voiceNote();
+    this.drawn = "";
+    this.sinceText = 1;
+  }
+
+  private control: ControlRoom | null = null;
+  private trip: { from: string; to: string } | null = null;
+  /** The notice on show, in English. */
+  private notice = "";
+  /** What was last said aloud, so it is said once. */
+  private told = "";
+
+  private voiceNote() {
+    $("#voice-say").textContent = voice.problem || (voice.on ? tr("Follow a train to hear each next station.") : "");
+  }
+
+  /** While a train is followed with the voice on, say where it goes next and what to change to there. */
+  private announce() {
+    const t = voice.on ? this.act.watching() : null;
+    if (!t?.running || t.phase === "turning" || t.next === t.last) {
+      if (!t) this.told = "";
+      return;
+    }
+    const key = `${t.id} ${t.next.id} ${voice.lang}`;
+    if (key === this.told) return;
+    this.told = key;
+    const others = this.net.byId.get(t.next.id)!.filter((o) => o.line !== t.line && o.stop);
+    voice.speak([
+      voice.words("Next station {s}.", { s: nameIn(voice.lang, t.next) }),
+      ...others.map((o) => voice.words("Change here for the {line}.", { line: voice.words(o.line.name) })),
+      ...(t.next === t.to ? [voice.words("The train ends there.")] : []),
+    ].join(" "));
+  }
+
   private wireNext() {
     const [at, to, when] = ["#next-at", "#next-to", "#next-when"].map((s) => $<HTMLSelectElement>(s));
-    const stations = this.stationOptions(true);
-    at.innerHTML = `<option value="">Choose a station</option>${stations}`;
-    to.innerHTML = `<option value="">Any station</option>${stations}`;
-    const hour = (n: number) => clockAt(n * 3600).replace(":00", "");
-    when.innerHTML = `<option value="">In the next hour</option>${Array.from({ length: 19 }, (_, i) => `<option value="${i + 5}">${hour(i + 5)} to ${hour(i + 6)}</option>`).join("")}`;
     at.onchange = to.onchange = when.onchange = () => (this.sinceText = 1);
-    const ways = this.tables.flatMap((t) => ([1, -1] as const).map((dir) => `<option value="${t.line.id}${dir}">${t.line.name} to ${h(short(terminus(t.line.stations[0], dir).name))}</option>`));
-    $("#track-way").innerHTML = `<option value="">All trains</option>${ways.join("")}`;
     $("#track-way").onchange = () => (this.sinceText = 1);
     $("#next-close").onclick = $("#track-close").onclick = $("#future-close").onclick = () => this.openTab("none");
     for (const id of ["#next", "#track"])
@@ -192,18 +277,18 @@ export class Ui {
 
   /** The trains from one station to another in the chosen hour. */
   private journeys(from: string, to: string): string {
-    if (from === to) return "<p>Choose two different stations.</p>";
+    if (from === to) return `<p>${tr("Choose two different stations.")}</p>`;
     const when = $<HTMLSelectElement>("#next-when").value;
     const now = this.clock.time;
     const start = when ? Number(when) * 3600 : now;
     const trips = tripsBetween(this.net, this.tables, from, to, start, 3600);
-    if (!trips.length) return "<p>No trains go there.</p>";
+    if (!trips.length) return `<p>${tr("No trains go there.")}</p>`;
     const later = trips[0][0].leave >= start + 3600;
     const rows = trips.map((rides) => {
       const [first, last] = [rides[0], rides[rides.length - 1]];
-      return `<details data-key="${from} ${to} ${first.run.began}"><summary><div><b>${clockAt(first.leave)}</b> to <b>${clockAt(last.arrive)}</b> <span>${Math.round((last.arrive - first.leave) / 60)} min${rides.length > 1 ? `, ${rides.length - 1} change${rides.length > 2 ? "s" : ""}` : ""}</span></div></summary>${rides.map((r, i) => this.ride(r, now, i > 0)).join("")}</details>`;
+      return `<details data-key="${from} ${to} ${first.run.began}"><summary><div>${tr("{a} to {b}", { a: `<b>${clockAt(first.leave)}</b>`, b: `<b>${clockAt(last.arrive)}</b>` })} <span>${tr("{n} min", { n: Math.round((last.arrive - first.leave) / 60) })}${rides.length > 1 ? `, ${tr(rides.length > 2 ? "{n} changes" : "1 change", { n: rides.length - 1 })}` : ""}</span></div></summary>${rides.map((r, i) => this.ride(r, now, i > 0)).join("")}</details>`;
     });
-    return `<p class="kind">${later ? "No trains in this hour. The next one:" : `${trips.length} train${trips.length > 1 ? "s" : ""}. Tap one for its stops.`}</p>${rows.join("")}`;
+    return `<p class="kind">${later ? tr("No trains in this hour. The next one:") : tr(trips.length > 1 ? "{n} trains. Tap one for its stops." : "1 train. Tap it for its stops.", { n: trips.length })}</p>${rows.join("")}`;
   }
 
   /** One train of a journey, with the stops on the way. */
@@ -216,11 +301,11 @@ export class Ui {
     const t = r.run.train;
     const begun = (((now - t.since - r.run.began) % 86400) + 86400) % 86400;
     const running = t.running && t.dir === r.dir && (begun < 5 || begun > 86395);
-    return `<p class="way"><i class="dot" style="--c:${line.colour}"></i>${change ? "Change to the " : ""}${line.name} to <b>${h(short(terminus(r.from, r.dir).name))}</b></p>
+    return `<p class="way"><i class="dot" style="--c:${line.colour}"></i>${tr(change ? "Change to the {line} to <b>{end}</b>" : "{line} to <b>{end}</b>", { line: ln(line), end: brief(terminus(r.from, r.dir)) })}</p>
       <ol class="stops" style="--c:${line.colour}">${on.map((s) => {
         const c = calls.find((x) => x.station === s);
-        return `<li${c ? "" : ' class="skip"'}><span>${h(s.name)}</span><b>${c ? clockAt(r.run.began + (s === r.from ? c.depart : c.arrive)) : "Doesn't stop"}</b></li>`;
-      }).join("")}</ol>${running ? `<button type="button" data-train="${t.id}">Track this train</button>` : ""}`;
+        return `<li${c ? "" : ' class="skip"'}><span>${nm(s)}</span><b>${c ? clockAt(r.run.began + (s === r.from ? c.depart : c.arrive)) : tr("Doesn't stop")}</b></li>`;
+      }).join("")}</ol>${running ? `<button type="button" data-train="${t.id}">${tr("Track this train")}</button>` : ""}`;
   }
 
   /** Every running train, to pick one to follow. */
@@ -229,16 +314,16 @@ export class Ui {
     const groups = this.tables.flatMap((t) => ([1, -1] as const).filter((dir) => !way || way === `${t.line.id}${dir}`).map((dir) => {
       const end = terminus(t.line.stations[0], dir);
       const list = t.trains.filter((x) => x.running && x.to === end).sort((a, b) => a.endIn - b.endIn);
-      return list.length ? `<section data-key="${t.line.id}${dir}"><p class="way"><i class="dot" style="--c:${t.line.colour}"></i>${t.line.name} to <b>${h(short(end.name))}</b></p>${list.map((x) => `<button type="button" data-key="${x.id}" data-train="${x.id}" aria-pressed="${this.act.watching() === x}"><b>${x.phase === "moving" ? `Next stop ${h(x.next.name)}` : `At ${h(x.last.name)}`}</b><span>${x.phase === "turning" ? "Turning round" : x.next === x.last ? "Trip ends here" : `${x.phase === "moving" ? "" : `Next stop ${h(x.next.name)}, `}${minutes(x.nextIn)}`}</span></button>`).join("")}</section>` : "";
+      return list.length ? `<section data-key="${t.line.id}${dir}"><p class="way"><i class="dot" style="--c:${t.line.colour}"></i>${tr("{line} to <b>{end}</b>", { line: ln(t.line), end: brief(end) })}</p>${list.map((x) => `<button type="button" data-key="${x.id}" data-train="${x.id}" aria-pressed="${this.act.watching() === x}"><b>${x.phase === "moving" ? tr("Next stop {s}", { s: nm(x.next) }) : tr("At {s}", { s: nm(x.last) })}</b><span>${x.phase === "turning" ? tr("Turning round") : x.next === x.last ? tr("Trip ends here") : `${x.phase === "moving" ? "" : `${tr("Next stop {s}", { s: nm(x.next) })}, `}${minutes(x.nextIn)}`}</span></button>`).join("")}</section>` : "";
     }));
-    return groups.join("") || "<p>No trains now. Service runs from about 5 AM to 11 PM.</p>";
+    return groups.join("") || `<p>${tr("No trains now. Service runs from about 5 AM to 11 PM.")}</p>`;
   }
 
   /** Every station once, under the first of its lines. */
   private stationOptions(unopened: boolean): string {
     const seen = new Set<string>();
     return this.net.lines
-      .map((l) => `<optgroup label="${l.name}">${l.stations.filter((s) => (s.stop || unopened) && !seen.has(s.id) && seen.add(s.id)).map((s) => `<option value="${s.id}"${s.stop ? "" : " disabled"}>${h(s.name)}${s.stop ? "" : " (not open yet)"}</option>`).join("")}</optgroup>`)
+      .map((l) => `<optgroup label="${ln(l)}">${l.stations.filter((s) => (s.stop || unopened) && !seen.has(s.id) && seen.add(s.id)).map((s) => `<option value="${s.id}"${s.stop ? "" : " disabled"}>${nm(s)}${s.stop ? "" : ` ${tr("(not open yet)")}`}</option>`).join("")}</optgroup>`)
       .join("");
   }
 
@@ -254,7 +339,7 @@ export class Ui {
   /** The next five trains each way at a station. */
   private nextTrains(id: string): string {
     const here = this.net.byId.get(id)!.filter((s) => s.stop);
-    if (!here.length) return "<p>Not open yet. Trains pass without stopping.</p>";
+    if (!here.length) return `<p>${tr("Not open yet. Trains pass without stopping.")}</p>`;
     const now = this.clock.time;
     let running = false;
     const rows = here.flatMap((s) => ([1, -1] as const).map((dir) => {
@@ -263,11 +348,11 @@ export class Ui {
       const closed = all[0] > OVERNIGHT;
       running ||= !closed;
       const tonight = closed ? all : all.filter((t) => t < OVERNIGHT);
-      const say = closed ? "First trains" : tonight.length < all.length ? "Last trains tonight" : "";
-      return `<li><p><i class="dot" style="--c:${s.line.colour}"></i>${s.line.name} to <b>${h(short(terminus(s, dir).name))}</b>${say && ` <em>${say}</em>`}</p>
-        <ol>${tonight.map((t) => `<li>${closed ? "" : `<b>${t < 45 ? "now" : `${Math.round(t / 60)} min`}</b>`}<span>${clockAt(now + t)}</span></li>`).join("")}</ol></li>`;
+      const say = closed ? tr("First trains") : tonight.length < all.length ? tr("Last trains tonight") : "";
+      return `<li><p><i class="dot" style="--c:${s.line.colour}"></i>${tr("{line} to <b>{end}</b>", { line: ln(s.line), end: brief(terminus(s, dir)) })}${say && ` <em>${say}</em>`}</p>
+        <ol>${tonight.map((t) => `<li>${closed ? "" : `<b>${t < 45 ? tr("now") : tr("{n} min", { n: Math.round(t / 60) })}</b>`}<span>${clockAt(now + t)}</span></li>`).join("")}</ol></li>`;
     })).join("");
-    return `<p class="kind">${running ? "Next trains" : "No trains now. Service runs from about 5 AM to 11 PM."}</p><ul class="next">${rows}</ul>`;
+    return `<p class="kind">${tr(running ? "Next trains" : "No trains now. Service runs from about 5 AM to 11 PM.")}</p><ul class="next">${rows}</ul>`;
   }
 
   /** Open the ticket panel, asking only for what isn't known. */
@@ -288,7 +373,7 @@ export class Ui {
     $("#trip-say").textContent = "";
     $("#known").hidden = !this.start;
     $("#ask-from").hidden = !!this.start;
-    if (this.start) $("#known b").textContent = this.net.byId.get(this.start)![0].name;
+    if (this.start) $("#known b").textContent = nameOf(this.net.byId.get(this.start)![0]);
     $("#trip").hidden = false;
     $("#fare").hidden = true;
   }
@@ -317,9 +402,9 @@ export class Ui {
       here.focus();
     };
     locate.onclick = () => {
-      if (!navigator.geolocation) return failed("This browser can't share your location. Choose your station instead.");
+      if (!navigator.geolocation) return failed(tr("This browser can't share your location. Choose your station instead."));
       locate.disabled = true;
-      say("Finding you…");
+      say(tr("Finding you…"));
       navigator.geolocation.getCurrentPosition(
         ({ coords }) => {
           // They may have picked a station or skipped while waiting.
@@ -331,11 +416,11 @@ export class Ui {
               const km = Math.hypot(s.x - x, s.z - z) / 1000;
               if (s.stop && km < best.km) best = { id: s.id, km };
             }
-          if (best.km > FAR) return failed("You are far from Chennai Metro. Choose a station to look around.");
+          if (best.km > FAR) return failed(tr("You are far from Chennai Metro. Choose a station to look around."));
           this.nearest = best;
           go(best.id);
         },
-        (e) => box.open && failed(e.code === e.PERMISSION_DENIED ? "Location is turned off for this page. Choose your station instead." : "Your location could not be found. Choose your station instead."),
+        (e) => box.open && failed(tr(e.code === e.PERMISSION_DENIED ? "Location is turned off for this page. Choose your station instead." : "Your location could not be found. Choose your station instead.")),
         { timeout: 10_000, maximumAge: 60_000 },
       );
     };
@@ -345,43 +430,60 @@ export class Ui {
   private showFare(from: string, to: string) {
     const trip = planTrip(this.net, from, to);
     if (!trip) return;
-    const name = (id: string) => h(this.net.byId.get(id)![0].name);
+    this.trip = { from, to };
+    const name = (id: string) => nm(this.net.byId.get(id)![0]);
     const stripe = trip.legs.map((l) => `<i style="background:${l.from.line.colour};flex:${l.stops}"></i>`).join("");
     const box = $("#fare");
     box.innerHTML = `<div class="paper">
-        <p class="top"><span>Chennai Metro 3D</span><span>Fare estimate</span></p>
-        <dl class="ends"><dt>From</dt><dd>${name(from)}</dd><dt>To</dt><dd>${name(to)}</dd></dl>
+        <p class="top"><span>${tr("Chennai Metro 3D")}</span><span>${tr("Fare estimate")}</span></p>
+        <dl class="ends"><dt>${tr("From")}</dt><dd>${name(from)}</dd><dt>${tr("To")}</dt><dd>${name(to)}</dd></dl>
         <p class="stripe" aria-hidden="true">${stripe}</p>
-        <dl class="facts"><div><dt>Fare</dt><dd class="price">₹${trip.fare}</dd></div><div><dt>Time</dt><dd>${trip.minutes} min</dd></div><div><dt>Distance</dt><dd>${trip.km.toFixed(1)} km</dd></div><div><dt>Changes</dt><dd>${trip.legs.length - 1 || "None"}</dd></div></dl>
-        <p class="stub">Not valid for travel. Buy tickets at the station.</p>
+        <dl class="facts"><div><dt>${tr("Fare")}</dt><dd class="price">₹${trip.fare}</dd></div><div><dt>${tr("Time")}</dt><dd>${tr("{n} min", { n: trip.minutes })}</dd></div><div><dt>${tr("Distance")}</dt><dd>${tr("{n} km", { n: trip.km.toFixed(1) })}</dd></div><div><dt>${tr("Changes")}</dt><dd>${trip.legs.length - 1 || tr("None")}</dd></div></dl>
+        <p class="stub">${tr("Not valid for travel. Buy tickets at the station.")}</p>
       </div>
-      <h3>How to get there</h3>
+      <h3>${tr("How to get there")}</h3>
       <ol class="steps">${this.directions(trip.legs).join("")}</ol>
-      <div class="acts"><button type="button" class="primary" data-trip="new">New trip</button><button type="button" data-trip="back">Return trip</button></div>
-      <p class="note">One adult, full fare by distance. Mobile QR tickets are reported to cost 20% less. Platform numbers come from public guides, so check the station signs.</p>`;
+      <div class="acts"><button type="button" class="primary" data-trip="new">${tr("New trip")}</button><button type="button" data-trip="back">${tr("Return trip")}</button>${voice.works ? `<button type="button" data-trip="listen">${tr("Listen")}</button>` : ""}</div>
+      <p class="note">${tr("One adult, full fare by distance. Mobile QR tickets are reported to cost 20% less. Platform numbers come from public guides, so check the station signs.")}</p>`;
     $("#trip").hidden = true;
     box.hidden = false;
     $("#ticket").scrollTop = 0;
   }
 
-  /** Board, change and get off, one step each. */
-  private directions(legs: Trip["legs"]): string[] {
-    const end = legs[legs.length - 1].to;
-    const way = (l: Trip["legs"][number]) => Math.sign(l.to.index - l.from.index);
-    const train = (l: Trip["legs"][number]) => `<b>${l.from.line.name}</b> train towards <b>${h(short(terminus(l.from, way(l)).name))}</b>`;
-    const ride = (l: Trip["legs"][number]) => `${l.stops} stop${l.stops > 1 ? "s" : ""}`;
-    const out = legs.map((l, i) => {
-      const go = platformOf(l.from, way(l));
+  /** Board, change and get off, one step each, in a language. */
+  private steps(legs: Trip["legs"], l: Lang): { title: string; text: string[]; stops: string; colours: [string, string] }[] {
+    const t = (en: string, fill?: Record<string, string | number>) => say(l, en, fill);
+    const nameHere = (s: Station) => h(nameIn(l, s));
+    const way = (x: Trip["legs"][number]) => Math.sign(x.to.index - x.from.index);
+    const out = legs.map((x, i) => {
+      const go = platformOf(x.from, way(x));
       // At Central the Green Line starts from any of its four platforms.
-      const any = go === null && l.from.id === "central" && l.from.line.id === "green";
-      const level = l.from.id === "alandur" ? ` on the ${l.from.line.id === "green" ? "upper" : "lower"} level` : "";
-      if (!i) return `<li style="--c:${l.from.line.colour}"><b class="do">Start at ${h(l.from.name)}</b>${go ? `Go to <b>Platform ${go}</b>${level}. ` : any ? "Check the display for Platform 1, 2, 3 or 4. " : ""}Board the ${train(l)}.<span>${ride(l)}${go || any ? "" : ". Follow the signs to the platform"}</span></li>`;
+      const any = go === null && x.from.id === "central" && x.from.line.id === "green";
+      const platform = go && t(x.from.id !== "alandur" ? "Go to <b>Platform {n}</b>." : x.from.line.id === "green" ? "Go to <b>Platform {n}</b> on the upper level." : "Go to <b>Platform {n}</b> on the lower level.", { n: go });
+      const end = terminus(x.from, way(x));
+      const board = (to: boolean) => t(to ? "Board the <b>{line}</b> train towards <b>{end}</b> to reach <b>{to}</b>." : "Board the <b>{line}</b> train towards <b>{end}</b>.", { line: t(x.from.line.name), end: h(short(nameIn(l, end))), to: nameHere(x.to) });
+      const stops = t(x.stops > 1 ? "{n} stops" : "1 stop", { n: x.stops });
       const last = legs[i - 1];
+      if (!last) return { title: t("Start at {s}", { s: nameHere(x.from) }), text: [platform || t(any ? "Check the display for Platform 1, 2, 3 or 4." : "Follow the signs to the platform."), board(false)], stops, colours: [x.from.line.colour, ""] as [string, string] };
       const off = platformOf(last.to, way(last));
-      const walk = go ? `Go to <b>Platform ${go}</b>${level}.` : any ? "Go to the Green Line and check the display for Platform 1, 2, 3 or 4." : `Follow the signs to the ${l.from.line.name}.`;
-      return `<li class="change" style="--c:${last.from.line.colour};--c2:${l.from.line.colour}"><b class="do">Change at ${h(l.from.name)}</b>Get off${off ? ` on <b>Platform ${off}</b>` : ""}. ${walk} Board the ${train(l)}${terminus(l.from, way(l)) === l.to ? "" : ` to reach <b>${h(l.to.name)}</b>`}.<span>${ride(l)}</span></li>`;
+      const walk = platform || (any ? t("Go to the Green Line and check the display for Platform 1, 2, 3 or 4.") : t("Follow the signs to the {line}.", { line: t(x.from.line.name) }));
+      return { title: t("Change at {s}", { s: nameHere(x.from) }), text: [off ? t("Get off on <b>Platform {n}</b>.", { n: off }) : t("Get off."), walk, board(end !== x.to)], stops, colours: [last.from.line.colour, x.from.line.colour] as [string, string] };
     });
-    return [...out, `<li style="--c:${end.line.colour}"><b class="do">Get off at ${h(end.name)}</b></li>`];
+    const end = legs[legs.length - 1].to;
+    return [...out, { title: t("Get off at {s}", { s: nameHere(end) }), text: [], stops: "", colours: [end.line.colour, ""] }];
+  }
+
+  private directions(legs: Trip["legs"]): string[] {
+    return this.steps(legs, current()).map(({ title, text, stops, colours: [a, b] }) => `<li${b ? ' class="change"' : ""} style="--c:${a}${b ? `;--c2:${b}` : ""}"><b class="do">${title}</b>${text.join(" ")}${stops ? `<span>${stops}</span>` : ""}</li>`);
+  }
+
+  /** The directions as plain words, to read aloud. */
+  private spoken(): string {
+    const trip = this.trip && planTrip(this.net, this.trip.from, this.trip.to);
+    if (!trip) return "";
+    const box = document.createElement("div");
+    box.innerHTML = this.steps(trip.legs, voice.lang).map((s) => [`${s.title}.`, ...s.text, s.stops && `${s.stops}.`].join(" ")).join(" ");
+    return box.textContent!.trim();
   }
 
   private wireControls(quality: Quality) {
@@ -411,6 +513,12 @@ export class Ui {
     toggle("#rain", (on) => this.act.rain(on));
     toggle("#traffic", (on) => this.act.traffic(on));
     toggle("#names", (on) => this.act.labels(on));
+    toggle("#voice", (on) => {
+      voice.on = on;
+      if (!on) voice.stop();
+      this.told = "";
+      this.voiceNote();
+    });
     toggle("#speed", (on) => ($("#debug").hidden = !on));
     document.querySelectorAll<HTMLElement>("[data-view]").forEach((b) => (b.onclick = () => this.act.view(b.dataset.view as "3d" | "simple")));
     $("#chip-close").onclick = () => ($("#chip").hidden = true);
@@ -431,7 +539,8 @@ export class Ui {
     document.body.classList.toggle("simple", on);
     press("[data-view]", (b) => (b.dataset.view === "simple") === on);
     this.flat = on;
-    $("#chip-say").textContent = say;
+    this.notice = say;
+    $("#chip-say").textContent = tr(say);
     $("#chip-3d").hidden = false;
     $("#chip").hidden = !say;
     if (this.below) this.goInside(this.below);
@@ -452,10 +561,12 @@ export class Ui {
   /** The 3D city is on its way. */
   loading(on: boolean): void {
     document.body.classList.toggle("loading", on);
-    if (on) $("#chip-say").textContent = "Loading the 3D city…";
+    const busy = "Loading the 3D city…";
+    if (on) this.notice = busy;
+    $("#chip-say").textContent = tr(this.notice);
     $("#chip-3d").hidden = on;
     $("#chip").hidden = !on && !document.body.classList.contains("simple");
-    if (!on && $("#chip-say").textContent === "Loading the 3D city…") $("#chip").hidden = true;
+    if (!on && this.notice === busy) $("#chip").hidden = true;
   }
 
   progress(p: number): void {
@@ -485,7 +596,7 @@ export class Ui {
       this.future = { data, at: 0 };
     } catch (e) {
       console.error(e);
-      $("#future-list").textContent = "The future lines could not load. Check your connection, then open this again.";
+      $("#future-list").textContent = tr("The future lines could not load. Check your connection, then open this again.");
       return;
     }
     const slider = $<HTMLInputElement>("#year");
@@ -496,7 +607,6 @@ export class Ui {
       this.act.future(this.future);
       this.fillFuture();
     };
-    $("#future-checked").textContent = `Dates checked ${this.future.data.checked}.`;
     this.fillFuture();
     if (document.body.dataset.tab === "future") this.act.future(this.future);
   }
@@ -504,16 +614,19 @@ export class Ui {
   private fillFuture() {
     const { data, at } = this.future!;
     const step = data.steps.find((s) => s.at === at)!;
-    const said = at ? `${step.label} (expected)` : "Today";
+    const said = at ? tr("{when} (expected)", { when: tr(step.label) }) : tr("Today");
+    $("#future-checked").textContent = tr("Dates checked {d}.", { d: tr(data.checked) });
     $("#future-when").textContent = said;
     $("#year").setAttribute("aria-valuetext", said);
     const open = data.sections.filter((s) => s.opens <= at);
     const km = open.reduce((n, s) => n + s.b - s.a, 0) / 1000;
     const known = new Set(this.net.lines.flatMap((l) => l.stations.map((s) => s.name)));
     const stops = new Set(stationsOf(data).filter((s) => data.info.get(s.id)!.opens <= at && !known.has(s.name)).map((s) => s.name)).size;
-    $("#future-sum").textContent = at ? `${stops} new stations and ${km.toFixed(0)} km of new line would be open.` : "Dashed lines are planned or under construction. Move the slider to see them open.";
-    const row = (r: { opens: number; when: string; source: string }, colour: string, name: string, text: string) => `<li class="${r.opens <= at ? "on" : ""}" style="--c:${colour}"><b>${name}</b> ${h(text)}<span>${r.opens <= at ? "Open by then" : "Not open yet"}. Expected ${r.when[0].toLowerCase() === "s" ? r.when : r.when.replace(/^[A-Z]/, (c) => c.toLowerCase())}</span><small>${h(r.source)}</small></li>`;
-    const rows = [...data.sections.map((s) => ({ opens: s.opens, html: row(s, s.line.colour, s.line.name, `${s.from} to ${s.to}`) })), ...data.also.map((s) => ({ opens: s.opens, html: row(s, s.colour, s.name, s.text) }))];
+    $("#future-sum").textContent = at ? tr("{n} new stations and {km} km of new line would be open.", { n: stops, km: km.toFixed(0) }) : tr("Dashed lines are planned or under construction. Move the slider to see them open.");
+    const row = (r: { opens: number; when: string; source: string }, colour: string, name: string, text: string) => `<li class="${r.opens <= at ? "on" : ""}" style="--c:${colour}"><b>${tr(name)}</b> ${text}<span>${tr(r.opens <= at ? "Open by then. Expected: {when}" : "Not open yet. Expected: {when}", { when: tr(r.when) })}</span><small>${h(r.source)}</small></li>`;
+    const everyone = [...stationsOf(data), ...this.net.lines.flatMap((l) => l.stations)];
+    const called = (name: string) => nm(everyone.find((s) => s.name === name)!);
+    const rows = [...data.sections.map((s) => ({ opens: s.opens, html: row(s, s.line.colour, s.line.name, tr("{a} to {b}", { a: called(s.from), b: called(s.to) })) })), ...data.also.map((s) => ({ opens: s.opens, html: row(s, s.colour, s.name, tr(s.text)) }))];
     $("#future-list").innerHTML = rows.sort((a, b) => a.opens - b.opens).map((r) => r.html).join("");
   }
 
@@ -524,7 +637,8 @@ export class Ui {
     const s = data.net.byId.get(p.station)![0];
     const i = data.info.get(p.station)!;
     const lines = data.net.lines.filter((l) => l.stations.some((x) => x.name === s.name)).map((l) => l.name);
-    $("#future-at").innerHTML = `<h3>${h(s.name)}</h3>${s.nameTa ? `<p lang="ta">${h(s.nameTa)}</p>` : ""}<p><i class="dot" style="--c:${s.line.colour}"></i>${lines.join(" and ")}, ${s.underground ? "underground" : "elevated"}</p><p>Not open yet. Expected: ${i.when}.</p>${i.approx ? '<p class="note">The position on this map is approximate.</p>' : ""}`;
+    const other = nameIn(current() === "ta" ? "en" : "ta", s);
+    $("#future-at").innerHTML = `<h3>${nm(s)}</h3>${other === nameOf(s) ? "" : `<p lang="${current() === "ta" ? "en" : "ta"}">${h(other)}</p>`}<p><i class="dot" style="--c:${s.line.colour}"></i>${tr(s.underground ? "{lines}, underground" : "{lines}, elevated", { lines: lines.map((l) => tr(l)).join(", ") })}</p><p>${tr("Not open yet. Expected: {when}", { when: tr(i.when) })}</p>${i.approx ? `<p class="note">${tr("The position on this map is approximate.")}</p>` : ""}`;
     $("#future-at").hidden = false;
     $("#future").scrollTop = 0;
   }
@@ -555,7 +669,8 @@ export class Ui {
 
   /** Set while a station covers the city, so the city needn't be drawn. */
   get inside(): "flat" | "hall" | null {
-    return this.below && (this.flat ? "flat" : "hall");
+    // The control room covers everything too.
+    return this.control?.open ? "flat" : this.below && (this.flat ? "flat" : "hall");
   }
 
   private stops(): Station[] {
@@ -574,7 +689,7 @@ export class Ui {
     document.body.classList.toggle("inside", !!here);
     $("#inside").hidden = !here;
     $("#inside").classList.toggle("flat", this.flat);
-    $("#flat").textContent = this.flat ? "3D view" : "2D view";
+    $("#flat").textContent = tr(this.flat ? "3D view" : "2D view");
     if (here) {
       const [s] = this.stops();
       this.standAt(s, terminus(s, 1) === s ? -1 : 1);
@@ -602,7 +717,7 @@ export class Ui {
       const list = $("#platforms");
       acts.style.cssText = `top:${room.y + 4}px;right:${width() - room.x - room.w + 8}px`;
       list.style.cssText = `left:${room.x + 8}px;width:${room.w - 16}px;bottom:${height() - room.y - room.h + 8}px`;
-      if (this.flat) this.cut.draw(this.below, room, short, h);
+      if (this.flat) this.cut.draw(this.below, room, brief, h);
       else {
         const top = acts.offsetHeight + 8;
         this.act.room({ ...room, y: room.y + top, h: Math.max(60, room.h - top - list.offsetHeight - 16) });
@@ -610,7 +725,7 @@ export class Ui {
     }
     const hour = this.clock.time / 3600;
     $("#inside").classList.toggle("night", hour < 6 || hour > 18.4);
-    if (this.flat) return this.cut.boards((s, to) => this.nextTimes(s, to, width() < 360 ? 1 : width() < 500 ? 2 : 3) || "No trains now");
+    if (this.flat) return this.cut.boards((s, to) => this.nextTimes(s, to, width() < (current() === "ta" ? 500 : 360) ? 1 : width() < 500 ? 2 : 3) || tr("No trains now"));
     const rows = this.stops().flatMap((s) => ([1, -1] as const).map((dir) => ({ s, dir, to: this.towards(s, dir) })));
     const html = rows.map(({ s, dir, to }) => {
       const on = this.spot!.s === s && this.spot!.dir === dir;
@@ -627,34 +742,36 @@ export class Ui {
     const { s } = this.spot!;
     this.act.boards(([1, -1] as const).map((dir) => {
       const times = terminus(s, dir) === s ? "" : this.nextTimes(s, terminus(s, dir));
-      return { to: terminus(s, dir) === s ? "Trains end here" : `To ${short(terminus(s, dir).name)}`, platform: platformOf(s, dir), times: times ? `Next: ${times}` : "" };
+      return { to: terminus(s, dir) === s ? tr("Trains end here") : tr("To {s}", { s: short(nameOf(terminus(s, dir))) }), platform: platformOf(s, dir), times: times ? tr("Next: {t}", { t: times }) : "" };
     }));
   }
 
   private towards(s: Station, dir: 1 | -1): string {
-    if (terminus(s, dir) === s) return "Trains end here";
+    if (terminus(s, dir) === s) return tr("Trains end here");
     const n = platformOf(s, dir);
     // Phones have no room for the number; the board in the hall shows it.
-    return `${n && width() > 480 ? `Platform ${n} to` : "To"} ${short(terminus(s, dir).name)}`;
+    const end = short(nameOf(terminus(s, dir)));
+    return n && width() > 480 ? tr("Platform {n} to {s}", { n, s: end }) : tr("To {s}", { s: end });
   }
 
   /** What is happening at a platform now, in a few words. */
   private doing(s: Station, dir: 1 | -1): string {
     const t = this.tables.find((x) => x.line === s.line)!.trains.filter((x) => x.running && x.dir === dir && Math.abs(x.d - s.d) < 700).sort((a, b) => Math.abs(a.d - s.d) - Math.abs(b.d - s.d))[0];
     const past = t ? (t.d - s.d) * dir : 0;
-    if (t && Math.abs(past) < 1 && t.phase !== "moving") return t.door > 0.9 ? "Doors open" : "Train waiting";
-    if (t && past < 0 && t.next === s && t.nextIn < 40) return "Train arriving";
-    if (t && past > 0 && past < 160 && t.phase === "moving") return "Train leaving";
-    if (terminus(s, dir) === s) return "Waiting for a train";
+    if (t && Math.abs(past) < 1 && t.phase !== "moving") return t.door > 0.9 ? tr("Doors open") : tr("Train waiting");
+    if (t && past < 0 && t.next === s && t.nextIn < 40) return tr("Train arriving");
+    if (t && past > 0 && past < 160 && t.phase === "moving") return tr("Train leaving");
+    if (terminus(s, dir) === s) return tr("Waiting for a train");
     const next = this.nextTimes(s, terminus(s, dir), 1);
-    return next ? (next === "now" ? "Train due now" : `Next train in ${next}`) : "No trains now";
+    return next ? (next === tr("now") ? tr("Train due now") : tr("Next train in {t}", { t: next })) : tr("No trains now");
   }
 
   /** Such as "now, 6, 12 min", or nothing when no train is due. */
   private nextTimes(s: Station, to: Station, count = 3): string {
     const next = this.tables.find((t) => t.line === s.line)!.next(s, to === terminus(s, 1) ? 1 : -1, this.clock.time, count).filter((t) => t < OVERNIGHT);
-    const times = next.map((t) => (t < 45 ? "now" : String(Math.round(t / 60))));
-    return times.length ? `${times.join(", ")}${times[times.length - 1] === "now" ? "" : " min"}` : "";
+    const times = next.map((t) => (t < 45 ? tr("now") : String(Math.round(t / 60))));
+    if (!times.length) return "";
+    return times[times.length - 1] === tr("now") ? times.join(", ") : tr("{n} min", { n: times.join(", ") });
   }
 
   private fillCard() {
@@ -688,13 +805,13 @@ export class Ui {
     let soon = false;
     return on.map((s) => {
       const c = calls.find((x) => x.station === s);
-      if (!c) return `<li class="skip"><span>${h(s.name)}</span><b>Doesn't stop</b></li>`;
-      const others = this.net.byId.get(s.id)!.filter((o) => o.line !== t.line && o.stop).map((o) => o.line.name);
+      if (!c) return `<li class="skip"><span>${nm(s)}</span><b>${tr("Doesn't stop")}</b></li>`;
+      const others = this.net.byId.get(s.id)!.filter((o) => o.line !== t.line && o.stop).map((o) => ln(o.line));
       const here = t.phase === "stopped" && t.last === s;
       const past = !here && t.since > c.arrive;
       const next = !here && !past && !soon;
       soon ||= next;
-      return `<li class="${here ? "here" : past ? "past" : next ? "soon" : ""}"><span>${h(s.name)}${others.length ? `<small>Change for the ${others.join(", ")}</small>` : ""}</span><i>${here ? "Here now" : past ? "Passed" : minutes(c.arrive - t.since)}</i><b>${clockAt(began + c.arrive)}</b></li>`;
+      return `<li class="${here ? "here" : past ? "past" : next ? "soon" : ""}"><span>${nm(s)}${others.length ? `<small>${tr("Change for the {line}", { line: others.join(", ") })}</small>` : ""}</span><i>${here ? tr("Here now") : past ? tr("Passed") : minutes(c.arrive - t.since)}</i><b>${clockAt(began + c.arrive)}</b></li>`;
     }).join("");
   }
 
@@ -704,18 +821,18 @@ export class Ui {
     const done = Math.max(0, Math.min(1, Math.abs(t.d - t.from.d) / span));
     const ahead = (s: Station) => (s.d - t.d) * t.dir > -50;
     const joins = line.stations.filter((s) => s.stop && ahead(s) && s !== t.last && this.net.byId.get(s.id)!.length > 1);
-    const status = t.phase === "turning" ? "Turning round for its next trip" : t.phase === "stopped" ? `Stopped at ${h(t.last.name)}` : `Moving, ${Math.round(Math.abs(t.v) * 3.6)} km/h`;
+    const status = t.phase === "turning" ? tr("Turning round for its next trip") : t.phase === "stopped" ? tr("Stopped at {s}", { s: nm(t.last) }) : tr("Moving, {n} km/h", { n: Math.round(Math.abs(t.v) * 3.6) });
     const watching = this.act.watching() === t;
-    return `<header><div><p class="kind"><i class="dot" style="--c:${line.colour}"></i>${line.name} train ${t.id.split(" ")[1]}</p>
-      <h2>${h(short(t.from.name))} to ${h(short(t.to.name))}</h2></div><button type="button" class="close" data-act="close" aria-label="Close">✕</button></header>
+    return `<header><div><p class="kind"><i class="dot" style="--c:${line.colour}"></i>${tr("{line} train {n}", { line: ln(line), n: t.id.split(" ")[1] })}</p>
+      <h2>${tr("{a} to {b}", { a: brief(t.from), b: brief(t.to) })}</h2></div><button type="button" class="close" data-act="close" aria-label="${tr("Close")}">✕</button></header>
       <p>${status}</p>
       <div class="route" style="--c:${line.colour}"><i style="transform:scaleX(${done.toFixed(2)})"></i></div>
-      <dl><dt>Next stop<b>${h(t.next.name)}</b></dt><dd>${minutes(t.nextIn)}</dd>
-      ${t.next === t.to ? "" : `<dt class="brief-row">Last stop<b>${h(t.to.name)}</b></dt><dd class="brief-row">${minutes(t.endIn)}</dd>`}
-      ${joins.map((s) => `<dt class="brief-row">Change for the ${this.net.byId.get(s.id)!.filter((o) => o.line !== line).map((o) => o.line.name).join(", ")}<b>${h(s.name)}</b></dt><dd class="brief-row">${minutes(this.reach(t, s))}</dd>`).join("")}</dl>
-      <div class="acts"><button type="button" class="primary" data-act="${watching ? "release" : "follow"}">${watching ? "Stop following" : "Follow train"}</button><button type="button" data-act="cab">Cab view</button><button type="button" data-act="next">Next train</button></div>
-      <details class="run"${this.sheets ? "" : " open"}><summary>All stops and times</summary><ol class="stops" style="--c:${line.colour}">${this.stopList(t)}</ol></details>
-      <p class="note">Timetable estimate, not live tracking.</p>`;
+      <dl><dt>${tr("Next stop")}<b>${nm(t.next)}</b></dt><dd>${minutes(t.nextIn)}</dd>
+      ${t.next === t.to ? "" : `<dt class="brief-row">${tr("Last stop")}<b>${nm(t.to)}</b></dt><dd class="brief-row">${minutes(t.endIn)}</dd>`}
+      ${joins.map((s) => `<dt class="brief-row">${tr("Change for the {line}", { line: this.net.byId.get(s.id)!.filter((o) => o.line !== line).map((o) => ln(o.line)).join(", ") })}<b>${nm(s)}</b></dt><dd class="brief-row">${minutes(this.reach(t, s))}</dd>`).join("")}</dl>
+      <div class="acts"><button type="button" class="primary" data-act="${watching ? "release" : "follow"}">${tr(watching ? "Stop following" : "Follow train")}</button><button type="button" data-act="cab">${tr("Cab view")}</button><button type="button" data-act="next">${tr("Next train")}</button></div>
+      <details class="run"${this.sheets ? "" : " open"}><summary>${tr("All stops and times")}</summary><ol class="stops" style="--c:${line.colour}">${this.stopList(t)}</ol></details>
+      <p class="note">${tr("Timetable estimate, not live tracking.")}</p>`;
   }
 
   /** Seconds until a train calls at a station ahead of it. */
@@ -727,12 +844,12 @@ export class Ui {
   private stationCard(id: string): string {
     const here = this.net.byId.get(id)!;
     const [s] = here;
-    return `<header><div><p class="kind">${here.map((x) => `<i class="dot" style="--c:${x.line.colour}"></i>`).join("")}${here.length > 1 ? "Change lines here" : `${s.line.name}, ${s.underground ? "underground" : "elevated"}`}</p>
-      <h2>${h(s.name)}</h2>${s.nameTa ? `<p lang="ta">${h(s.nameTa)}</p>` : ""}</div><button type="button" class="close" data-act="close" aria-label="Close">✕</button></header>
-      ${this.nearest?.id === id ? `<p class="near">Nearest to you, about ${this.nearest.km < 1 ? `${Math.max(1, Math.round(this.nearest.km * 10)) * 100} m` : `${this.nearest.km.toFixed(1)} km`} away in a straight line</p>` : ""}
+    return `<header><div><p class="kind">${here.map((x) => `<i class="dot" style="--c:${x.line.colour}"></i>`).join("")}${here.length > 1 ? tr("Change lines here") : tr(s.underground ? "{line}, underground" : "{line}, elevated", { line: ln(s.line) })}</p>
+      <h2>${nm(s)}</h2>${s.nameTa ? `<p class="also" lang="${current() === "ta" ? "en" : "ta"}">${h(nameIn(current() === "ta" ? "en" : "ta", s))}</p>` : ""}</div><button type="button" class="close" data-act="close" aria-label="${tr("Close")}">✕</button></header>
+      ${this.nearest?.id === id ? `<p class="near">${tr("Nearest to you, about {d} away in a straight line", { d: this.nearest.km < 1 ? tr("{n} m", { n: Math.max(1, Math.round(this.nearest.km * 10)) * 100 }) : tr("{n} km", { n: this.nearest.km.toFixed(1) }) })}</p>` : ""}
       <div class="more">${this.nextTrains(id)}</div>
-      ${here.some((x) => x.stop) ? `<div class="acts"><button type="button" class="primary" data-act="from">Ticket from here</button><button type="button" data-act="to">Ticket to here</button><button type="button" class="brief" data-act="trains">Next 5 trains</button>${!this.below && here.some((x) => x.underground && x.stop) ? `<button type="button" data-act="inside">See inside</button>` : ""}</div>` : ""}
-      <p class="note more">Timetable estimate, not live tracking.</p>`;
+      ${here.some((x) => x.stop) ? `<div class="acts"><button type="button" class="primary" data-act="from">${tr("Ticket from here")}</button><button type="button" data-act="to">${tr("Ticket to here")}</button><button type="button" class="brief" data-act="trains">${tr("Next 5 trains")}</button>${!this.below && here.some((x) => x.underground && x.stop) ? `<button type="button" data-act="inside">${tr("See inside")}</button>` : ""}</div>` : ""}
+      <p class="note more">${tr("Timetable estimate, not live tracking.")}</p>`;
   }
 
   private onCard(e: MouseEvent) {
@@ -851,14 +968,15 @@ export class Ui {
   }
 
   update(dt: number): void {
-    if (this.inside === "flat") this.cut.move(this.tables);
+    if (this.below && this.flat) this.cut.move(this.tables);
     this.sinceText += dt;
     if (this.sinceText < 0.25) return;
     this.sinceText = 0;
     this.act.lift(this.lift());
+    this.announce();
     const s = this.clock.time;
     $("#clock time").textContent = clockAt(s);
-    $("#mode").textContent = this.clock.live ? "Now" : this.clock.paused ? "Paused" : this.clock.speed === 1 ? "" : `${this.clock.speed}x`;
+    $("#mode").textContent = this.clock.live ? tr("Now") : this.clock.paused ? tr("Paused") : this.clock.speed === 1 ? "" : `${this.clock.speed}x`;
     const c = this.clock;
     press("#live", () => c.live);
     press("#pause", () => c.paused);
@@ -866,12 +984,12 @@ export class Ui {
     const counts = this.tables.map((t) => t.trains.filter((x) => x.running).length);
     const total = counts.reduce((a, b) => a + b, 0);
     $("#total").textContent = String(total);
-    const list = this.net.lines.map((l, i) => `<li><i class="dot" style="--c:${l.colour}"></i>${l.name.split(" ")[0]} ${counts[i]}</li>`).join("");
+    const list = this.net.lines.map((l, i) => `<li><i class="dot" style="--c:${l.colour}"></i>${tr(l.name.split(" ")[0])} ${counts[i]}</li>`).join("");
     if ($("#per-line").dataset.html !== list) $("#per-line").innerHTML = $("#per-line").dataset.html = list;
     $("#closed").hidden = total > 0 || (s >= SERVICE_START && s <= SERVICE_END);
     if (!this.card.hidden) this.fillCard();
     const tab = document.body.dataset.tab;
-    const note = '<p class="note">Timetable estimate, not live tracking.</p>';
+    const note = `<p class="note">${tr("Timetable estimate, not live tracking.")}</p>`;
     if (tab === "next") {
       const [at, to] = [$<HTMLSelectElement>("#next-at").value, $<HTMLSelectElement>("#next-to").value];
       $("#ask-when").hidden = !to;

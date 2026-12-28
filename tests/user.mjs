@@ -64,6 +64,7 @@ const layout = async (page) => {
     if (Math.abs(n.top - l.top) < 14 && words.right > l.left) out.push("train counts overlap");
     const price = document.querySelector(".price")?.getBoundingClientRect(), sheet = document.querySelector("#ticket").getBoundingClientRect();
     if (price && sheet.height && price.bottom > sheet.bottom) out.push("price hidden below the fold");
+    for (const b of document.querySelectorAll("button, .next li, .stub, h1")) if (b.offsetWidth && b.scrollWidth > b.clientWidth + 1) out.push(`cut off: ${b.textContent.slice(0, 30)}`);
     if (document.documentElement.scrollWidth > innerWidth) out.push("page scrolls sideways");
     return out;
   });
@@ -1153,8 +1154,150 @@ groups.future = async () => {
   });
 };
 
+groups.tamil = async () => {
+  /** A pretend speech engine that writes down what it is asked to say. */
+  const speech = (langs) => (page) => page.addInitScript((langs) => {
+    window.said = [];
+    const voices = langs.map((lang) => ({ lang, name: lang, default: false, localService: true }));
+    Object.defineProperty(window, "speechSynthesis", { value: { getVoices: () => voices, addEventListener() {}, cancel() {}, speak: (u) => window.said.push([u.lang, u.text]) } });
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  }, langs);
+  const LATIN = /[A-Za-z]{3,}/;
+  for (const [kind, base] of [["laptop", DESK], ["phone", PHONE], ["small phone", { ...PHONE, viewport: { width: 320, height: 568 } }], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }]]) {
+    await check(`Tamil, ${kind}: every panel is in Tamil and fits`, async () => {
+      const page = await open("t=12:00&view=simple", base);
+      const slug = kind.replaceAll(" ", "-");
+      await page.click("#lang");
+      await page.waitForTimeout(500);
+      assert.equal(await page.evaluate(() => document.documentElement.lang), "ta");
+      const bad = [];
+      const see = async (name, sel, allow = /$^/) => {
+        const words = (await page.locator(sel).allInnerTexts()).join("\n").split("\n").filter((l) => LATIN.test(l.replace(/Overture Maps|OpenStreetMap|ODbL|MIT|Chennai Metro 3D|CMRL|QR/g, "")) && !allow.test(l));
+        if (words.length) bad.push(`${name}: ${words.slice(0, 4).join(" | ")}`);
+        try { await layout(page); } catch (e) { bad.push(`${name}: ${e.message.replace(/\s+/g, " ").slice(0, 200)}`); }
+        await shot(page, `ta-${slug}-${name}`);
+      };
+      await see("city", "#top"); await see("credits", "#credits");
+      await page.click('button[data-tab="ticket"]:visible'); await see("ask", "#trip p, #trip label");
+      await page.selectOption("#from", "vadapalani"); await page.selectOption("#to", "high-court"); await page.click('#trip [type="submit"]');
+      assert.match(await text(page, "#fare"), /₹[\s\S]*ஆலந்தூர்|₹[\s\S]*மாற வேண்டிய இடம்/);
+      await see("ticket", "#fare"); await page.click("#ticket-close");
+      await page.click('button[data-tab="next"]:visible'); await page.selectOption("#next-at", "guindy"); await page.waitForTimeout(400); await see("next", "#next-list");
+      await page.selectOption("#next-to", "egmore"); await page.waitForTimeout(400); await page.click("#next-list summary >> nth=0"); await see("journey", "#next-list"); await page.click("#next-close");
+      await page.click('button[data-tab="track"]:visible'); await page.waitForTimeout(400); await see("track", "#track-list");
+      await page.click("#track-list [data-train] >> nth=0"); await page.waitForTimeout(500); await see("train", "#card");
+      await page.evaluate(() => window.__metro.select({ station: "alandur" })); await page.waitForTimeout(400); await see("station", "#card", /^Alandur$/);
+      await page.evaluate(() => window.__metro.select({ station: "nandanam" })); await page.waitForTimeout(500); await see("inside", "#card", /^Nandanam$/);
+      const clash = await page.evaluate(() => [...document.querySelectorAll("#inside [data-time]")].filter((t) => t.textContent && t.previousElementSibling.getBoundingClientRect().right > t.getBoundingClientRect().left).length);
+      if (clash) bad.push("inside: the board's name runs into its times");
+      assert.equal(LATIN.test(await page.evaluate(() => [...document.querySelectorAll("#inside svg text")].map((e) => e.textContent).join(" "))), false);
+      await page.evaluate(() => window.__metro.select(null));
+      await page.click('button[data-tab="future"]:visible'); await until(page, () => !document.querySelector("#year").disabled); await page.waitForTimeout(300);
+      await see("future", "#future-sum, #future label, #future-when");
+      await page.click("#future-close");
+      if (kind !== "phone on its side") { await page.click("#filters"); await see("filters", "#view"); }
+      assert.deepEqual(bad, []);
+      await page.click("#lang"); await page.waitForTimeout(400);
+      assert.match(await text(page, "#top"), /Chennai Metro 3D/);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("Tamil in 3D: names over the city, and the choice is remembered", async () => {
+    const page = await open("t=12:00&q=low&lang=ta&at=guindy", DESK);
+    await page.waitForTimeout(800);
+    assert.match(await text(page, "#labels"), /கிண்டி/);
+    await shot(page, "ta-3d");
+    await page.evaluate(() => window.__metro.select({ station: "nandanam" })); await page.waitForTimeout(1500);
+    await layout(page);
+    await shot(page, "ta-3d-hall");
+    // An ordinary visit: choose Tamil once, and it is still Tamil next time.
+    const visit = () => page.goto(page.url().replace(/\?.*/, "?view=simple"));
+    await visit(); await page.click("#skip"); await page.click("#lang"); await visit(); await page.waitForTimeout(400);
+    assert.equal(await text(page, "h1"), "சென்னை மெட்ரோ 3D");
+    await page.close();
+  });
+  await check("voice: silent until turned on, then says each next station and where to change", async () => {
+    const page = await open("t=12:00&view=simple", DESK, speech(["en-IN", "ta-IN"]));
+    const said = () => page.evaluate(() => window.said);
+    const pick = (test) => page.evaluate((src) => { const f = new Function("t", `return ${src}`); const m = window.__metro; const t = m.tables.flatMap((x) => x.trains).find((x) => x.running && x.phase === "moving" && f(x)); if (!t) return null; m.select({ train: t }); document.querySelector('#card [data-act="follow"]')?.click(); return t.next.name; }, test);
+    assert.ok(await pick("true")); await page.waitForTimeout(600);
+    assert.deepEqual(await said(), []);
+    await filters(page); await page.click("#voice"); await page.waitForTimeout(500);
+    assert.match((await said())[0][1], /^Next station .+\.$/);
+    await page.click('[data-speed="10"]');
+    // Run on until some train is about to reach Alandur.
+    await until(page, () => window.__metro.tables[0].trains.some((t) => t.running && t.phase === "moving" && t.next.id === "alandur"), null, { timeout: 60_000 });
+    await pick('t.next.id === "alandur" && t.line.id === "blue"'); await page.waitForTimeout(500);
+    assert.deepEqual((await said()).at(-1), ["en-IN", "Next station Alandur. Change here for the Green Line."]);
+    await page.click("#lang"); await page.waitForTimeout(600);
+    assert.equal((await said()).at(-1)[0], "ta-IN");
+    assert.match((await said()).at(-1)[1], /^அடுத்த நிலையம் /);
+    await page.click("#voice"); const n = (await said()).length; await page.waitForTimeout(4000);
+    assert.equal((await said()).length, n, "quiet once turned off");
+    await page.close();
+  });
+  await check("voice: no Tamil voice on the device, so it says so and speaks English", async () => {
+    const page = await open("t=12:00&view=simple&lang=ta", PHONE, speech(["en-GB"]));
+    await page.click("#filters");
+    assert.match(await text(page, "#voice-say"), /தமிழ்க் குரல் இல்லை/);
+    await page.click("#filters");
+    await page.click('button[data-tab="ticket"]:visible'); await page.selectOption("#from", "vadapalani"); await page.selectOption("#to", "guindy"); await page.click('#trip [type="submit"]');
+    await page.click('[data-trip="listen"]');
+    const [lang, words] = (await page.evaluate(() => window.said)).at(-1);
+    assert.equal(lang, "en-IN");
+    assert.match(words, /^Start at Vadapalani\..*Change at Alandur\..*Get off at Guindy\.$/);
+    await page.close();
+  });
+};
+
+groups.control = async () => {
+  for (const [kind, base, extra] of [["laptop", DESK, ""], ["phone", PHONE, "&view=simple"], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&view=simple&lang=ta"]]) {
+    await check(`control room, ${kind}: a delay spreads, a station closes, and the passenger map is untouched`, async () => {
+      const page = await open(`t=12:00&q=low${extra}`, base);
+      const real = () => page.evaluate(() => window.__metro.tables.map((t) => [t.runTime, t.cycle, t.trains.filter((x) => x.running).length]));
+      const before = await real();
+      if (kind !== "laptop") await page.click("#filters");
+      await page.click("[data-control]:visible");
+      await page.waitForSelector("#control[open]");
+      const said = () => text(page, "#control-said");
+      const ta = kind.includes("Tamil");
+      await until(page, () => document.querySelector("#control-said").innerText);
+      if (!ta) assert.match(await said(), /All trains are on time/);
+      await page.selectOption("#control-train", "Blue 04");
+      await page.click('[data-do="hold"][data-n="20"]');
+      await page.click('[data-do="speed"][data-n="60"]');
+      await until(page, () => document.querySelectorAll("#control-said li").length >= 3, null, { timeout: 60_000 });
+      if (!ta) assert.match(await said(), /The delay reaches [2-9] trains from here on\. Everything is on time again by about \d+:\d\d [AP]M/);
+      await page.selectOption("#control-station", "alandur");
+      await page.click('[data-do="shut"]'); await page.waitForTimeout(400);
+      assert.match(await said(), ta ? /ஆலந்தூர் மூடப்பட்டுள்ளது/ : /Alandur is closed[\s\S]*Guindy[\s\S]*Nobody can change lines here/);
+      if (ta) assert.doesNotMatch((await text(page, "#control")).replace(/[AP]M/g, ""), /[A-Za-z]{3,}/);
+      const bad = await page.evaluate(() => [...document.querySelectorAll("#control, #control button")].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.textContent.slice(0, 40)));
+      assert.deepEqual(bad, []);
+      await shot(page, `control-${kind.replaceAll(" ", "-")}`);
+      await page.click('[data-do="shut"]'); await page.waitForTimeout(400);
+      assert.doesNotMatch(await said(), /Alandur is closed|மூடப்பட்டுள்ளது/);
+      await page.click('[data-do="reset"]'); await page.waitForTimeout(400);
+      assert.equal(await page.locator("#control-said li").count(), 0);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator("#control[open]").count(), 0);
+      const after = await real();
+      after.forEach((t, i) => assert.deepEqual(t.slice(0, 2), before[i].slice(0, 2)));
+      assert.ok(Math.abs(after[0][2] - before[0][2]) <= 1);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+};
+
 const only = process.argv[2];
-await Promise.all(Object.entries(groups).filter(([n]) => !only || n === only).map(([n, g]) => g().catch((e) => { failed++; console.log(`FAIL  ${n} stopped: ${e.message.slice(0, 400)}`); })));
+const queue = Object.entries(groups).filter(([n]) => !only || n === only);
+const work = async () => {
+  for (let next = queue.shift(); next; next = queue.shift()) await next[1]().catch((e) => { failed++; console.log(`FAIL  ${next[0]} stopped: ${e.message.slice(0, 400)}`); });
+};
+// More at once than this starves a laptop, and pages time out.
+await Promise.all([work(), work(), work()]);
 await browser.close();
 await server.close();
 console.log(failed ? `${failed} failed` : "all passed");

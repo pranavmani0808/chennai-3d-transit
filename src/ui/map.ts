@@ -1,6 +1,7 @@
 import { endsLine, isFuture, stationsOf, type FutureShow } from "../sim/future.ts";
 import type { Line, Network, Station } from "../sim/network.ts";
 import type { LineTimetable, TrainState } from "../sim/timetable.ts";
+import { nameOf } from "./lang.ts";
 import { height, spot, width } from "./page.ts";
 
 type At = (x: number, z: number) => [number, number];
@@ -257,7 +258,7 @@ export class SimpleMap {
   }
 
   private names(c: CanvasRenderingContext2D, w: number, h: number): void {
-    c.font = "600 13px system-ui, sans-serif";
+    c.font = '600 13px system-ui, "Noto Sans Tamil", sans-serif';
     c.textBaseline = "middle";
     const taken: [number, number, number][] = [];
     const major = (s: Station) => (this.net.byId.get(s.id)?.length ?? 1) > 1 || endsLine(s);
@@ -268,15 +269,15 @@ export class SimpleMap {
       named.add(s.name);
       if (this.k < 0.02 && !major(s)) continue;
       const [x, y] = this.at(s.x, s.z);
-      const wide = c.measureText(s.name).width;
+      const wide = c.measureText(nameOf(s)).width;
       const left = x + wide + 18 > w ? x - wide - 12 : x + 12;
       if (left < -wide || x > w || y < 0 || y > h || taken.some(([a, b, n]) => Math.abs(b - y) < 17 && left < a + n + 6 && a < left + wide + 6)) continue;
       taken.push([left, y, wide]);
       c.lineWidth = 4;
       c.strokeStyle = "#0c1118";
-      c.strokeText(s.name, left, y);
+      c.strokeText(nameOf(s), left, y);
       c.fillStyle = s.stop && !isFuture(s.id) ? "#eef2f6" : "#b3bdc7";
-      c.fillText(s.name, left, y);
+      c.fillText(nameOf(s), left, y);
     }
   }
 }

@@ -273,10 +273,10 @@ export class Hall {
         x = 162;
       }
       ctx.textAlign = "left";
-      ctx.font = "600 62px system-ui, sans-serif";
+      ctx.font = '600 62px system-ui, "Noto Sans Tamil", sans-serif';
       ctx.fillText(to, x, 70, 1024 - x - 24);
       ctx.fillStyle = "#ffd257";
-      ctx.font = "600 44px system-ui, sans-serif";
+      ctx.font = '600 44px system-ui, "Noto Sans Tamil", sans-serif';
       ctx.fillText(times, x, 134, 1024 - x - 24);
       sign.map.needsUpdate = true;
     });

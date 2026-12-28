@@ -3,6 +3,7 @@ import { SimClock } from "./sim/clock.ts";
 import { buildNetwork, type MetroJson } from "./sim/network.ts";
 import { LineTimetable } from "./sim/timetable.ts";
 import type { Quality } from "./render/env.ts";
+import { setLang, tr, type Lang } from "./ui/lang.ts";
 import { SimpleMap } from "./ui/map.ts";
 import { keepWhole } from "./ui/page.ts";
 import { Ui, type Actions, type Picked } from "./ui/ui.ts";
@@ -29,6 +30,9 @@ function tooWeak(): string {
   if (connection?.saveData || /2g/.test(connection?.effectiveType ?? "")) return "Showing the simple map, to save data.";
   return "";
 }
+
+/** The language chosen last time, else the device's own. */
+const firstLang = (): Lang => ((query.get("lang") ?? keep.get("lang") ?? (testing ? "en" : navigator.language)).startsWith("ta") ? "ta" : "en");
 
 /** The quality to begin with. It steps down by itself if the picture is slow. */
 function firstQuality(): Quality {
@@ -81,6 +85,7 @@ async function start() {
     room: () => {},
     boards: () => {},
     lift: (px) => (map.lift = px),
+    lang: (l) => keep.set("lang", l),
     view: (kind) => {
       keep.set("view", kind);
       if (kind === "simple") toSimple("");
@@ -93,6 +98,7 @@ async function start() {
   const act = { ...simple };
   const ui = new Ui(net, tables, clock, act, quality);
   const map = new SimpleMap(net, tables, (hit) => ui.tap(hit));
+  setLang(firstLang());
   keepWhole(() => {});
   const why = query.get("view") === "simple" || keep.get("view") === "simple" ? " " : query.get("view") === "3d" || keep.get("view") === "3d" ? "" : tooWeak();
   const uncover = () => document.querySelector("#loading")!.classList.add("done");
@@ -139,7 +145,7 @@ async function start() {
         },
       });
       engine = ready;
-      Object.assign(act, ready.actions, { view: simple.view });
+      Object.assign(act, ready.actions, { view: simple.view, lang: simple.lang });
       ui.simple(false, "");
       ui.settle();
       ready.run(picked, map.train);
@@ -169,5 +175,5 @@ async function start() {
 
 start().catch((e) => {
   console.error(e);
-  document.querySelector("#loading")!.innerHTML = "<p>The map could not load. Check your connection, then reload.</p>";
+  document.querySelector("#loading")!.innerHTML = `<p>${tr("The map could not load. Check your connection, then reload.")}</p>`;
 });

@@ -22,6 +22,10 @@ LINES = [
 ]
 
 
+# Tamil names the source lacks, or gives as the railway station's. Not from an official list.
+TAMIL = {"Avichi School": "ஆவிச்சி பள்ளி", "Central": "சென்ட்ரல்"}
+
+
 def upstream_to_lonlat(x, z, origin):
     kx = math.cos(math.radians(origin["lat"])) * EARTH
     return origin["lon"] + x / kx, origin["lat"] - z / EARTH
@@ -82,7 +86,7 @@ def main():
             "points": [[round(x, 1), round(z, 1)] for x, z in cut],
             "runs": [[round(a), round(b), k, l] for a, b, k, l in runs],
             "stations": [{
-                "id": i, "name": facts[i]["name"], "nameTa": facts[i]["nameTa"],
+                "id": i, "name": facts[i]["name"], "nameTa": TAMIL.get(facts[i]["name"], facts[i]["nameTa"]),
                 "d": round(s["d"] * scale + shift, 1),
                 "stop": facts[i]["service"] == "stop",
                 "lonlat": [s["lon"], s["lat"]],

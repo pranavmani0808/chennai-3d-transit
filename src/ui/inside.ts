@@ -1,6 +1,7 @@
 import type { Station } from "../sim/network.ts";
 import { platformOf, terminus } from "../sim/platforms.ts";
 import type { LineTimetable } from "../sim/timetable.ts";
+import { current, nameOf, tr } from "./lang.ts";
 import { height, width } from "./page.ts";
 
 /** Coaches in a train, and the length of one as run in the simulation (m). */
@@ -43,7 +44,7 @@ export class Inside {
     this.svg = svg;
   }
 
-  draw(here: Station[], room: Room, short: (name: string) => string, escape: (s: string) => string): void {
+  draw(here: Station[], room: Room, brief: (s: Station) => string, escape: (s: string) => string): void {
     const [W, H] = [width(), height()];
     const w = Math.min(room.w - 16, 920);
     const x0 = room.x + (room.w - w) / 2;
@@ -94,23 +95,23 @@ export class Inside {
       out += rect(x0, floor, w, 4, "slab");
       const booth = Math.min(130, pw * 0.3);
       out += rect(px + pw * 0.62, floor - hall * 0.62, booth, hall * 0.62, "booth") + rect(px + pw * 0.62 + 6, floor - hall * 0.62 + (hall > 60 ? 20 : 15), booth - 12, hall * 0.2, "glass-pane");
-      out += `<text class="${hall > 60 ? "" : "tiny"}" x="${px + pw * 0.62 + booth / 2}" y="${floor - hall * 0.62 + (hall > 60 ? 15 : 11)}">Tickets</text>`;
+      out += `<text class="${hall > 60 ? "" : "tiny"}" x="${px + pw * 0.62 + booth / 2}" y="${floor - hall * 0.62 + (hall > 60 ? 15 : 11)}">${tr("Tickets")}</text>`;
       for (let i = 0; i < 5; i++) out += rect(px + pw * 0.2 + i * 17, floor - tall * 0.6, 8, tall * 0.6, "gate") + rect(px + pw * 0.2 + i * 17, floor - tall * 0.6, 8, 3, "", `fill="${here[0].line.colour}"`);
       for (let i = 0; i < 4; i++) out += person(px + pw * (0.1 + pick(i + 7) * 0.5), floor, tall, i);
-      if (hall > 60) out += `<text class="dark start" x="${px + 10}" y="${top + 16}">Ticket hall</text>`;
+      if (hall > 60) out += `<text class="dark start" x="${px + 10}" y="${top + 16}">${tr("Ticket hall")}</text>`;
     }
     this.rows.forEach(({ s, dir, y }, i) => {
       const floor = y + this.floor;
       const last = terminus(s, dir) === s;
       const no = platformOf(s, dir);
-      const to = last ? "Trains end here" : `${no ? `Platform ${no} to` : "To"} ${short(terminus(s, dir).name)}`;
+      const to = last ? tr("Trains end here") : current() === "ta" && width() < 500 ? `→ ${brief(terminus(s, dir))}` : tr(no ? "Platform {n} to {s}" : "To {s}", { n: no ?? "", s: brief(terminus(s, dir)) });
       out += rect(x0, y, w, 4, "slab") + rect(px, y + row * 0.62, pw, 4, "", `fill="${s.line.colour}"`);
-      if (row > 90) out += `<text class="dark" x="${this.mid}" y="${y + this.floor - this.high - 8}">${escape(s.name)}</text>`;
+      if (row > 90) out += `<text class="dark" x="${this.mid}" y="${y + this.floor - this.high - 8}">${escape(nameOf(s))}</text>`;
       out += `<g class="trains" data-row="${i}"></g>`;
       out += rect(px, floor, pw, deck, "slab platform", `data-row="${i}"`) + rect(px, floor, pw, 2.5, "edge");
       for (let p = 0; p < (small ? 4 : 7); p++) out += person(px + pw * (0.05 + ((p + pick(p + i * 9)) / (small ? 4 : 7)) * 0.9), floor, this.high * 0.62, p + i * 5);
       out += rect(px + 6, y + 4, pw - 12, board, "board", `rx="4"`) + rect(px + 6, y + 4, 5, board, "", `fill="${s.line.colour}"`);
-      out += `<text class="start ${small ? "tiny" : ""}" x="${px + 18}" y="${y + 4 + board * 0.7}">${escape(to)}</text><text class="end time ${small ? "tiny" : ""}" x="${px + pw - 14}" y="${y + 4 + board * 0.7}" data-time="${i}"></text>`;
+      out += `<text class="start ${small || (current() === "ta" && width() < 360) ? "tiny" : ""}" x="${px + 18}" y="${y + 4 + board * 0.7}">${to}</text><text class="end time ${small || (current() === "ta" && width() < 360) ? "tiny" : ""}" x="${px + pw - 14}" y="${y + 4 + board * 0.7}" data-time="${i}"></text>`;
     });
     // Stairs from the street to every level.
     out += rect(x0, top, core, end - top, "core");
@@ -120,10 +121,10 @@ export class Inside {
     // The way in from the street.
     const roof = Math.min(38, sky * 0.62);
     out += rect(x0 + 3, street - 1, core - 6, soil + 2, "core") + rect(x0 + 2, street - roof, 3, roof, "post") + rect(x0 + core - 5, street - roof, 3, roof, "post");
-    out += rect(x0 - 5, street - roof - 5, core + 10, 7, "", `rx="3" fill="${here[0].line.colour}"`) + `<text class="tiny sign" x="${x0 + core / 2}" y="${street - roof + 13}">METRO</text>`;
-    out += `<text class="soft" x="${x0 + w / 2}" y="${end + 19}">Simple drawing, not the exact layout</text>`;
+    out += rect(x0 - 5, street - roof - 5, core + 10, 7, "", `rx="3" fill="${here[0].line.colour}"`) + `<text class="tiny sign" x="${x0 + core / 2}" y="${street - roof + 13}">${tr("METRO")}</text>`;
+    out += `<text class="soft" x="${x0 + w / 2}" y="${end + 19}">${tr("Simple drawing, not the exact layout")}</text>`;
     this.svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    this.svg.setAttribute("aria-label", `Inside ${here[0].name}: street entrance, ticket hall and ${n} platforms with live trains`);
+    this.svg.setAttribute("aria-label", tr("Inside {s}: street entrance, ticket hall and {n} platforms with live trains", { s: nameOf(here[0]), n }));
     this.svg.innerHTML = out;
   }
 

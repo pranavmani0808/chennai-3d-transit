@@ -23,6 +23,7 @@
     <header class="glass" id="top">
       <h1>Chennai Metro 3D</h1>
       <p id="clock"><time></time> <span id="mode"></span></p>
+      <button type="button" id="lang"></button>
       <div id="count"><strong id="total">0</strong> <span>trains <i>running</i></span></div>
       <ul id="per-line"></ul>
     </header>
@@ -44,6 +45,7 @@
       <button type="button" data-tab="next" id="next-open">Next trains</button>
       <button type="button" data-tab="track" id="track-open">Track a train</button>
       <button type="button" data-tab="future" id="future-open">Future metro</button>
+      <button type="button" data-control id="control-open">Control room</button>
       <button type="button" data-tab="view" id="filters">Filters</button>
     </div>
 
@@ -101,6 +103,12 @@
       <div class="set two" role="group" aria-label="Map">
         <button type="button" data-view="3d">3D city</button><button type="button" data-view="simple">Simple map</button>
       </div>
+      <button type="button" data-control class="tight">Control room</button>
+      <h3>Voice</h3>
+      <div class="set one" role="group" aria-label="Voice">
+        <button type="button" id="voice" aria-pressed="false">Speak the next station</button>
+      </div>
+      <p id="voice-say" class="note" role="status"></p>
       <h3 class="deep">Light</h3>
       <div class="set deep" role="group" aria-label="Light">
         <button type="button" data-light="clock" aria-pressed="true">Real light</button><button type="button" data-light="7">Morning</button><button type="button" data-light="12">Noon</button><button type="button" data-light="18">Dusk</button><button type="button" data-light="22">Night</button>
@@ -130,7 +138,7 @@
     </nav>
 
     <footer id="credits">
-      Timetable estimates, not live tracking ·
+      Independent project, not an official Chennai Metro site · Timetable estimates, not live tracking ·
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>,
       <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> (ODbL) ·
       <a href="https://github.com/madesh-ops/chennai-metro-3d" target="_blank" rel="noopener">train and station models: Chennai Metro 3D</a> (MIT)
