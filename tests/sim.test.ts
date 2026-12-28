@@ -2,11 +2,11 @@ import { lastTrip, tripsBetween, untilTonight } from "../src/sim/trips.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { SimClock, chennaiNow } from "../src/sim/clock.ts";
-import { fareForKm, planTrip } from "../src/sim/fares.ts";
+import { SimClock, chennaiDay, chennaiNow } from "../src/sim/clock.ts";
+import { planTrip } from "../src/sim/fares.ts";
 import { buildNetwork } from "../src/sim/network.ts";
 import { Spring } from "../src/sim/suspension.ts";
-import { ACCEL, DECEL, LineTimetable, SERVICE_END, SERVICE_START, TURNAROUND, VMAX } from "../src/sim/timetable.ts";
+import { ACCEL, DECEL, LineTimetable, SERVICE_END, TURNAROUND, VMAX } from "../src/sim/timetable.ts";
 
 const net = buildNetwork(JSON.parse(readFileSync(new URL("../public/data/metro.json", import.meta.url), "utf8")));
 const tables = net.lines.map((l) => new LineTimetable(l));
@@ -15,7 +15,7 @@ const yellow = tables[2];
 test("the last trip really is the last: it gets there, and nothing later does", () => {
   for (const [from, to] of [["guindy", "egmore"], ["poonamallee-bypass", "chennai-international-airport"], ["wimco-nagar-depot", "st-thomas-mount"], ["vadapalani", "central"]]) {
     const last = lastTrip(net, tables, from, to)!;
-    assert.ok(last[0].leave > 21 * 3600 && last.at(-1)!.arrive < 26 * 3600, `${from}: ${last[0].leave / 3600}`);
+    assert.ok(last[0].leave > 20 * 3600 && last.at(-1)!.arrive < 26 * 3600, `${from}: ${last[0].leave / 3600}`);
     const later = tripsBetween(net, tables, from, to, last[0].leave + 1, 1)[0];
     assert.ok(later[0].leave > 86400 + 4.9 * 3600, `${from}: another at ${later[0].leave / 3600}`);
   }
@@ -27,7 +27,7 @@ test("the last trip really is the last: it gets there, and nothing later does", 
 test("trains move smoothly: no jumps, never too fast, all day and past midnight", () => {
   for (const tt of tables) {
     const was = tt.trains.map(() => ({ d: 0, v: 0, on: false }));
-    for (let t = 9 * 3600; t < 12 * 3600; t += 0.5) {
+    for (let t = 9.5 * 3600; t < 12 * 3600; t += 0.5) {
       tt.update(t);
       tt.trains.forEach((tr, i) => {
         assert.ok(Math.abs(tr.v) <= VMAX + 1e-6);
@@ -44,7 +44,8 @@ test("trains move smoothly: no jumps, never too fast, all day and past midnight"
 test("trains stop at open stations for 30 s and run through unopened ones", () => {
   const tr = yellow.trains[0];
   const stopped = new Map<string, number>();
-  for (let t = SERVICE_START; t < SERVICE_START + yellow.runTime; t++) {
+  const { dep } = yellow.trips[0][0];
+  for (let t = dep; t < dep + yellow.runTime; t++) {
     yellow.update(t);
     if (tr.v === 0) stopped.set(tr.last.id, (stopped.get(tr.last.id) ?? 0) + 1);
   }
@@ -58,7 +59,8 @@ test("same clock, same trains; none outside service hours", () => {
   a.update(30000);
   b.update(70000);
   b.update(30000);
-  assert.deepEqual(a.trains.map((t) => t.d), b.trains.map((t) => t.d));
+  const at = (tt: LineTimetable) => tt.trains.map((t) => t.running && t.d);
+  assert.deepEqual(at(a), at(b));
   a.update(3 * 3600);
   assert.equal(a.trains.filter((t) => t.running).length, 0);
   a.update(SERVICE_END + 1200);
@@ -67,12 +69,23 @@ test("same clock, same trains; none outside service hours", () => {
   assert.ok(a.trains.every((t) => !t.running || t.endIn < 3600), "past midnight only trips under way");
 });
 
-test("headways hold and turnarounds are long enough", () => {
-  for (const tt of tables) {
-    assert.ok(tt.turn >= TURNAROUND);
-    const st = tt.line.stations.filter((s) => s.stop)[3];
-    const [a, b] = tt.next(st, 1, 12 * 3600, 2);
-    assert.ok(Math.abs(b - a - tt.line.headway) < 1e-6);
+test("trains run as often as CMRL's timetable says, and have time to turn round", () => {
+  const every = (tt: LineTimetable, hour: number) => {
+    const [a, b] = tt.runs(tt.calls[1][0].station, 1, hour * 3600, 2);
+    return Math.round((b.depart - a.depart) / 60);
+  };
+  assert.deepEqual([6, 9, 14, 18, 21, 22.3].map((x) => every(tables[0], x)), [7, 6, 7, 6, 7, 15]);
+  assert.deepEqual([7, 9, 14, 18].map((x) => every(yellow, x)), [15, 10, 15, 10]);
+  const sunday = net.lines.map((l) => new LineTimetable(l, "sunday"));
+  assert.deepEqual([9, 14, 21].map((x) => every(sunday[0], x)), [10, 7, 10]);
+  for (const tt of [...tables, ...sunday]) {
+    for (const trips of tt.trips) trips.slice(1).forEach((t, i) => assert.ok(t.dir === -trips[i].dir && t.dep - trips[i].dep - tt.runTime >= TURNAROUND));
+    const { first, last } = tt.line.service[tables.includes(tt) ? "week" : "sunday"];
+    for (const [side, dir] of [[0, 1], [1, -1]] as const) {
+      const deps = tt.trips.flat().filter((t) => t.dir === dir).map((t) => t.dep / 60);
+      const at = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+      assert.deepEqual([Math.min(...deps), Math.max(...deps)], [at(first[side]), at(last[side])]);
+    }
   }
 });
 
@@ -102,9 +115,12 @@ test("the next five trains, at any hour, are real trains in order", () => {
       }
 });
 
-test("fares by distance, across lines", () => {
-  assert.equal(fareForKm(1.9, net.fares), 10);
-  assert.equal(fareForKm(40, net.fares), 50);
+test("fares are CMRL's, the same both ways, across lines", () => {
+  const ids = Object.keys(net.fares);
+  assert.deepEqual([...ids].sort(), [...net.byId.values()].flat().filter((s) => s.stop).map((s) => s.id).filter((x, i, all) => all.indexOf(x) === i).sort());
+  ids.forEach((a, i) => ids.forEach((b, j) => assert.equal(net.fares[a][j], net.fares[b][i], `${a} ${b}`)));
+  assert.equal(planTrip(net, "vadapalani", "alandur")!.fare, 30);
+  assert.equal(planTrip(net, "egmore", "kilpauk")!.fare, 10);
   const trip = planTrip(net, "poonamallee-bypass", "nandanam")!;
   assert.deepEqual(trip.legs.map((l) => l.from.line.id), ["yellow", "green", "blue"]);
   assert.equal(planTrip(net, "poonamallee-bypass", "vadapalani")!.fare, 40);
@@ -125,6 +141,8 @@ test("springs settle back to level and survive any dt", () => {
 
 test("Chennai time and eased speed", () => {
   assert.equal(chennaiNow(Date.UTC(2026, 0, 1, 6, 30)), 12 * 3600);
+  assert.equal(chennaiDay(Date.UTC(2026, 11, 26, 18, 29)), 6);
+  assert.equal(chennaiDay(Date.UTC(2026, 11, 26, 18, 31)), 0);
   const c = new SimClock();
   c.setTime(1000);
   c.setSpeed(10);

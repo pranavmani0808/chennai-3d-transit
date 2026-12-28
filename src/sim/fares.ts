@@ -12,11 +12,10 @@ export interface Trip {
   legs: { from: Station; to: Station; stops: number }[];
 }
 
-export function fareForKm(km: number, slabs: Network["fares"]): number {
-  return (slabs.find((s) => s.upToKm === null || km <= s.upToKm) ?? slabs[slabs.length - 1]).fare;
-}
+/** The fare in CMRL's table. */
+const fareOf = (fares: Network["fares"], from: string, to: string): number => Number(fares[from][Object.keys(fares).indexOf(to)]) * 10;
 
-/** Shortest trip by track distance between two open stations (Dijkstra; fares go by distance). */
+/** Shortest trip by track distance between two open stations (Dijkstra). */
 export function planTrip(net: Network, fromId: string, toId: string): Trip | null {
   if (fromId === toId) return null;
   const dist = new Map<Station, number>();
@@ -66,5 +65,5 @@ export function planTrip(net: Network, fromId: string, toId: string): Trip | nul
     seconds += legTime(Math.abs(b.d - a.d));
   }
   const km = dist.get(end)! / 1000;
-  return { fare: fareForKm(km, net.fares), km, minutes: Math.round(seconds / 60) + (legs.length - 1) * CHANGE_MIN, legs };
+  return { fare: fareOf(net.fares, fromId, toId), km, minutes: Math.round(seconds / 60) + (legs.length - 1) * CHANGE_MIN, legs };
 }

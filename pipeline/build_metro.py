@@ -10,17 +10,30 @@ from pathlib import Path
 
 from geo import OUT, ROOT, to_xz
 
+HERE = Path(__file__).parent
+
 CM3D = Path(os.environ.get("CM3D_DIR", ROOT.parent))
 EARTH = 6371008.8 * math.pi / 180  # upstream metres per degree
 TAIL = 260  # track beyond each terminus, where trains change ends
 
 LINES = [
-    # id, route id, name, colour, headway s, [from, to] stretches that pass over another line
-    ("blue", "line-1", "line-1-wimco-nagar-depot-airport", "Blue Line", "#2f7fd0", 360, []),
-    ("green", "line-2", "line-2-central-st-thomas-mount", "Green Line", "#3fae49", 360, [(19300, 20700)]),
-    ("yellow", "line-4", "line-4-poonamallee-vadapalani", "Yellow Line", "#f2b705", 480, [(14450, 99999)]),
+    # id, route id, name, colour, [from, to] stretches that pass over another line
+    ("blue", "line-1", "line-1-wimco-nagar-depot-airport", "Blue Line", "#2f7fd0", []),
+    ("green", "line-2", "line-2-central-st-thomas-mount", "Green Line", "#3fae49", [(19300, 20700)]),
+    ("yellow", "line-4", "line-4-poonamallee-vadapalani", "Yellow Line", "#f2b705", [(14450, 99999)]),
 ]
 
+# CMRL's timetable from 24 November 2026: first and last trains [from the line's first station, from its last], and minutes
+# between trains up to each hour. Saturdays run like weekdays; holidays run like Sundays.
+# Left out: the extra weekday peak trains between Washermenpet and Alandur. Green Line trains that go on to the Airport are
+# counted as ending at St. Thomas Mount, so the last one from Central is given as 23:00, though one to the Airport leaves later.
+WEEK = [[8, 7], [11, 6], [17, 7], [20, 6], [22, 7], [24, 15]]
+SUNDAY = [[12, 10], [20, 7], [22, 10], [24, 15]]
+SERVICE = {
+    "blue": {"week": {"first": ["04:56", "04:51"], "last": ["23:00", "23:00"], "every": WEEK}, "sunday": {"first": ["05:03", "05:02"], "last": ["23:00", "23:00"], "every": SUNDAY}},
+    "green": {"week": {"first": ["04:55", "05:01"], "last": ["23:00", "23:00"], "every": WEEK}, "sunday": {"first": ["04:51", "04:51"], "last": ["23:00", "23:00"], "every": SUNDAY}},
+    "yellow": {"week": {"first": ["07:00", "07:00"], "last": ["21:00", "21:00"], "every": [[8, 15], [11, 10], [17, 15], [20, 10], [24, 15]]}, "sunday": {"first": ["07:00", "07:00"], "last": ["21:00", "21:00"], "every": [[24, 15]]}},
+}
 
 # Tamil names the source lacks, or gives as the railway station's. Not from an official list.
 TAMIL = {"Avichi School": "ஆவிச்சி பள்ளி", "Central": "சென்ட்ரல்"}
@@ -52,8 +65,9 @@ def main():
     net, routes, stations = (json.loads((src / f"{n}.json").read_text()) for n in ("network", "routes", "stations"))
     facts = {s["id"]: s for s in stations["stations"]}
     by_route = {r["id"]: r for r in routes["routes"]}
+    platforms = json.loads((HERE / "cmrl-platforms.json").read_text())
     out = []
-    for key, line_id, route_id, name, colour, headway, over in LINES:
+    for key, line_id, route_id, name, colour, over in LINES:
         raw = next(l for l in net["lines"] if l["id"] == line_id)
         ids = by_route[route_id]["stationIds"]
         found = raw["stations"][: len(ids)]
@@ -82,7 +96,7 @@ def main():
                 runs.append([p * scale + shift, q * scale + shift, kind, 2 if up else 1 if kind == "elevated" else layer])
         runs[0][0], runs[-1][1] = 0, 1e6
         out.append({
-            "id": key, "name": name, "colour": colour, "headway": headway,
+            "id": key, "name": name, "colour": colour, "service": SERVICE[key],
             "points": [[round(x, 1), round(z, 1)] for x, z in cut],
             "runs": [[round(a), round(b), k, l] for a, b, k, l in runs],
             "stations": [{
@@ -90,13 +104,14 @@ def main():
                 "d": round(s["d"] * scale + shift, 1),
                 "stop": facts[i]["service"] == "stop",
                 "lonlat": [s["lon"], s["lat"]],
+                "platforms": platforms[key].get(i, [None, None]),
             } for i, s in zip(ids, found)],
         })
-    slabs = by_route[LINES[0][2]]["fares"]["bands"]["slabs"]
+    fares = dict(l.split() for l in (HERE / "cmrl-fares.txt").read_text().splitlines() if not l.startswith("#"))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "metro.json").write_text(json.dumps({
-        "source": "© OpenStreetMap contributors (ODbL); station facts from chennai-metro-3d (MIT)",
-        "tail": TAIL, "fares": slabs, "lines": out,
+        "source": "© OpenStreetMap contributors (ODbL); station facts from chennai-metro-3d (MIT); fares, timings and platforms from chennaimetrorail.org",
+        "tail": TAIL, "fares": fares, "lines": out,
     }, ensure_ascii=False, separators=(",", ":")))
     for l in out:
         print(l["id"], len(l["points"]), "points", len(l["stations"]), "stations")

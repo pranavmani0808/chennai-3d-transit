@@ -111,7 +111,7 @@ export class Inside {
       out += rect(px, floor, pw, deck, "slab platform", `data-row="${i}"`) + rect(px, floor, pw, 2.5, "edge");
       for (let p = 0; p < (small ? 4 : 7); p++) out += person(px + pw * (0.05 + ((p + pick(p + i * 9)) / (small ? 4 : 7)) * 0.9), floor, this.high * 0.62, p + i * 5);
       out += rect(px + 6, y + 4, pw - 12, board, "board", `rx="4"`) + rect(px + 6, y + 4, 5, board, "", `fill="${s.line.colour}"`);
-      out += `<text class="start ${small || (current() === "ta" && width() < 360) ? "tiny" : ""}" x="${px + 18}" y="${y + 4 + board * 0.7}">${to}</text><text class="end time ${small || (current() === "ta" && width() < 360) ? "tiny" : ""}" x="${px + pw - 14}" y="${y + 4 + board * 0.7}" data-time="${i}"></text>`;
+      out += `<text class="start ${small || (current() === "ta" && width() < 360) ? "tiny" : ""}" x="${px + 18}" y="${y + 4 + board * 0.7}" data-name="${i}" data-full="${to}" data-short="${tr("To {s}", { s: brief(terminus(s, dir)) })}">${to}</text><text class="end time ${small || (current() === "ta" && width() < 360) ? "tiny" : ""}" x="${px + pw - 14}" y="${y + 4 + board * 0.7}" data-time="${i}"></text>`;
     });
     // Stairs from the street to every level.
     out += rect(x0, top, core, end - top, "core");
@@ -150,8 +150,16 @@ export class Inside {
     this.rows.forEach(({ s, dir }, i) => {
       const to = terminus(s, dir);
       const say = to === s ? "" : times(s, to);
-      const text = this.svg.querySelector(`[data-time="${i}"]`)!;
-      if (text.textContent !== say) text.textContent = say;
+      const text = this.svg.querySelector<SVGTextElement>(`[data-time="${i}"]`)!;
+      if (text.dataset.say === say) return;
+      text.textContent = text.dataset.say = say;
+      // Leave out the platform number where the name and the times would run into each other.
+      const name = this.svg.querySelector<SVGTextElement>(`[data-name="${i}"]`)!;
+      name.textContent = name.dataset.full!;
+      const clash = () => to !== s && name.getBoundingClientRect().right + 6 > text.getBoundingClientRect().left;
+      if (clash()) name.textContent = name.dataset.short!;
+      // "No trains now" in Tamil is too long for a small phone. The card says it too.
+      if (clash()) text.textContent = "–";
     });
   }
 }

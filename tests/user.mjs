@@ -65,6 +65,9 @@ const layout = async (page) => {
     const price = document.querySelector(".price")?.getBoundingClientRect(), sheet = document.querySelector("#ticket").getBoundingClientRect();
     if (price && sheet.height && price.bottom > sheet.bottom) out.push("price hidden below the fold");
     for (const b of document.querySelectorAll("button, .next li, .stub, h1")) if (b.offsetWidth && b.scrollWidth > b.clientWidth + 1) out.push(`cut off: ${b.textContent.slice(0, 30)}`);
+    if (document.querySelector("#inside.flat")?.offsetWidth) for (const t of document.querySelectorAll("#inside [data-time]")) if (t.textContent && document.querySelector(`#inside [data-name="${t.dataset.time}"]`).getBoundingClientRect().right > t.getBoundingClientRect().left) out.push(`platform board: ${t.textContent} runs into the name`);
+    const head = document.querySelector("#top").getBoundingClientRect();
+    for (const e of document.querySelectorAll("#top > *")) { const r = e.getBoundingClientRect(); if (r.width && (r.left < head.left || r.right > head.right + 1)) out.push(`${e.id || e.tagName} sticks out of the header`); }
     if (document.documentElement.scrollWidth > innerWidth) out.push("page scrolls sideways");
     return out;
   });
@@ -142,7 +145,7 @@ const groups = {
     });
     await check("ticket: changing at Central", async () => {
       const trip = async (from, to) => { await page.click('[data-trip="new"]'); await page.selectOption("#from", from); await page.selectOption("#to", to); await page.click('#trip [type="submit"]'); return text(page, "#fare .change"); };
-      assert.match(await trip("wimco-nagar-depot", "egmore"), /Change at Central\s+Get off on Platform 5\. Go to the Green Line and check the display for Platform 1, 2, 3 or 4/);
+      assert.match(await trip("wimco-nagar-depot", "egmore"), /Change at Central\s+Get off on Platform 5\. Go to the Green Line and check the display for Platform 1 or 2/);
       assert.match(await trip("egmore", "wimco-nagar-depot"), /Change at Central\s+Get off\. Go to Platform 6\./);
     });
     await check("map: every station opens its card", async () => {
@@ -187,7 +190,12 @@ const groups = {
     const page = await open("t=12:00&q=medium", DESK);
     for (const line of ["blue", "green", "yellow"])
       await check(`whole city: tap a ${line} train`, async () => {
-        const s = await trainSpot(page, `(v) => v.state.line.id === "${line}"`);
+        let s = null;
+        // Labels or other trains can hide every train of a line for a moment.
+        for (let i = 0; i < 10 && !s; i++) {
+          if (i) { await page.evaluate(() => window.__metro.clock.setTime(window.__metro.clock.time + 60)); await page.waitForTimeout(400); }
+          s = await trainSpot(page, `(v) => v.state.line.id === "${line}"`);
+        }
         assert.ok(s, "a train is in view");
         await page.mouse.click(s.x, s.y);
         const c = await text(page, "#card");
@@ -200,16 +208,17 @@ const groups = {
     await check("next train goes through all running trains", async () => {
       const s = await trainSpot(page, "() => true");
       await page.mouse.click(s.x, s.y);
+      const running = Number(await text(page, "#total"));
       const seen = new Set();
       const bad = [];
-      for (let i = 0; i < 33; i++) {
+      for (let i = 0; i < running; i++) {
         await page.click('#card [data-act="next"]');
         const c = await text(page, "#card");
         seen.add(c.split("\n")[0]);
         if (/NaN|undefined|-\d+ min/.test(c)) bad.push(c);
       }
       assert.deepEqual(bad, []);
-      assert.equal(seen.size, 33);
+      assert.ok(running > 20 && seen.size === running, `${seen.size} of ${running}`);
     });
     await check("follow: camera stays with the train at 10x", async () => {
       await filters(page); await page.click('[data-speed="10"]');
@@ -502,6 +511,7 @@ groups.where = async () => {
       await until(page, () => !document.querySelector("#where").open);
       const c = await text(page, "#card");
       assert.match(c, /Vadapalani[\s\S]*Nearest to you, about \d+ m away[\s\S]*Next trains/);
+      assert.equal(await text(page, "#at"), "You are at Vadapalani Metro");
       await page.waitForTimeout(3300);
       await layout(page);
       await shot(page, `where-${kind}-found`);
@@ -533,6 +543,31 @@ groups.where = async () => {
     assert.doesNotMatch(await text(page, "#card"), /Nearest to you/);
     await page.close();
   });
+  for (const [kind, base, extra] of [["laptop", DESK, ""], ["phone", PHONE, ""], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, ""], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&lang=ta"], ["small laptop", { viewport: { width: 1024, height: 768 } }, ""]])
+    await check(`${kind}: the top says which station you are at, and can be changed`, async () => {
+      const page = await open(`ask&t=02:00&view=simple${extra}`, base);
+      const slug = kind.replaceAll(" ", "-");
+      assert.equal(await page.isVisible("#at"), false);
+      const go = async (id) => { await page.selectOption("#here", id); await page.click("#pick button"); await page.waitForTimeout(500); };
+      await go("chennai-international-airport");
+      await layout(page);
+      if (kind === "phone on its side") await page.click("#card .close");
+      assert.ok(await page.isVisible("#at"));
+      await layout(page);
+      await page.click("#at");
+      assert.equal(await page.inputValue("#here"), "chennai-international-airport");
+      await go("alandur");
+      await layout(page);
+      await shot(page, `at-${slug}-card`);
+      await page.click("#card .close");
+      if (!extra) assert.equal(await text(page, "#at"), "You are at Alandur Metro");
+      await layout(page);
+      await shot(page, `at-${slug}`);
+      await page.click("#at"); await go("nandanam");
+      await layout(page); await shot(page, `at-${slug}-inside`);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
   await check("skip, Escape, and links to a station don't ask", async () => {
     let page = await open("ask&t=12:00&q=low", DESK);
     await page.click("#skip");
@@ -690,7 +725,7 @@ groups.under = async () => {
     });
     await check(`${kind}: flat view shows a station cut open, trains arrive, open their doors and leave`, async () => {
       assert.ok(await go("nandanam"));
-      assert.match(await page.textContent("#inside svg"), /To Airport[\s\S]*To Wimco Nagar Depot[\s\S]*not the exact layout/);
+      assert.match(await page.textContent("#inside svg"), /to Airport[\s\S]*to Wimco Nagar Depot[\s\S]*not the exact layout/i);
       await clear();
       await page.evaluate(() => window.__metro.clock.setSpeed(10));
       const seen = {};
@@ -918,7 +953,7 @@ groups.next = async () => {
       await page.close();
     });
   }
-  for (const [t, name, want] of [["22:55", "late", /Last trains tonight/], ["02:00", "closed", /No trains now[\s\S]*First trains[\s\S]*5:\d\d AM/], ["23:58", "midnight", /5:\d\d AM/]])
+  for (const [t, name, want] of [["20:30", "late", /Last trains tonight/], ["02:00", "closed", /No trains now[\s\S]*First trains[\s\S]*7:\d\d AM/], ["23:58", "midnight", /7:\d\d AM/]])
     await check(`next trains at ${t}`, async () => {
       const page = await open(`t=${t}&q=low`, DESK);
       await pick(page, "mullaithottam");
@@ -929,19 +964,19 @@ groups.next = async () => {
     });
   for (const [kind, base] of [["laptop", DESK], ["small phone", { ...PHONE, viewport: { width: 320, height: 568 } }], ["phone", PHONE], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }]]) {
     const slug = kind.replaceAll(" ", "-");
-    await check(`${kind}: every train from Poonamallee to Vadapalani between 6 and 7 AM, with its stops`, async () => {
-      const page = await open("t=06:20&q=low", base);
+    await check(`${kind}: every train from Poonamallee to Vadapalani between 8 and 9 AM, with its stops`, async () => {
+      const page = await open("t=08:20&q=low", base);
       await pick(page, "poonamallee-bypass");
       await page.selectOption("#next-to", "vadapalani");
       await page.waitForTimeout(400);
-      await page.selectOption("#next-when", "6");
+      await page.selectOption("#next-when", "8");
       await page.waitForTimeout(400);
       const trips = await page.$$eval("#next summary", (all) => all.map((e) => e.innerText.replace(/\s+/g, " ")));
-      assert.ok(trips.length >= 7 && trips.length <= 8, trips.join(" | "));
-      for (const t of trips) assert.match(t, /^6:\d\d AM to [67]:\d\d AM \d+ min/);
+      assert.ok(trips.length === 6, trips.join(" | "));
+      for (const t of trips) assert.match(t, /^8:\d\d AM to [89]:\d\d AM \d+ min/);
       await layout(page);
       await shot(page, `trip-${slug}`);
-      // One that left before 6:20 is on its way, so it can be tracked.
+      // One that left before 8:20 is on its way, so it can be tracked.
       await page.click("#next summary >> nth=1");
       await page.waitForTimeout(700);
       const stops = await text(page, "#next details[open] .stops");
@@ -1001,7 +1036,7 @@ groups.next = async () => {
     await pick(page, "mullaithottam");
     await page.selectOption("#next-to", "vadapalani");
     await page.waitForTimeout(400);
-    assert.match(await text(page, "#next"), /No trains in this hour[\s\S]*5:\d\d AM/);
+    assert.match(await text(page, "#next"), /No trains in this hour[\s\S]*7:\d\d AM/);
     await page.close();
   });
   await check("next trains: a stop with no service can't be chosen, and says so when tapped", async () => {
@@ -1382,6 +1417,46 @@ groups.last = async () => {
       await page.clock.setSystemTime(new Date("2026-12-29T00:20:00+05:30"));
       await page.reload(); await ticket();
       if (!ta) assert.match(await text(page, ".last"), /too late for tonight/);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+};
+
+groups.lifts = async () => {
+  for (const [kind, base, extra] of [["laptop", DESK, ""], ["phone", PHONE, ""], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&lang=ta"]]) {
+    await check(`step-free route, ${kind}: shows the lifts Chennai Metro lists, and says what is not confirmed`, async () => {
+      const ta = kind.includes("Tamil");
+      const page = await open(`t=12:00&view=simple${extra}`, base);
+      const asked = [];
+      page.on("request", (r) => r.url().includes("access.json") && asked.push(r.url()));
+      const ticket = async (from, to) => {
+        if (await page.locator('[data-trip="new"]').isVisible()) await page.click('[data-trip="new"]');
+        else await page.click('button[data-tab="ticket"]:visible');
+        await page.selectOption("#from", from); await page.selectOption("#to", to); await page.click('#trip [type="submit"]');
+      };
+      await ticket("guindy", "egmore");
+      assert.equal(asked.length, 0, "nothing loads until it is wanted");
+      assert.equal(await page.locator("#lifts").isVisible(), false);
+      await page.click("#lifts-on"); await page.waitForSelector("#lifts .steps");
+      assert.equal(await page.locator("#lifts li").count(), 3);
+      assert.equal(await page.locator("#lifts .ask").count(), 0);
+      const said = await text(page, "#lifts");
+      if (ta) assert.doesNotMatch(said.replace(/\b[A-E]\d?\b/g, ""), /[A-Za-z]{3,}/);
+      else assert.match(said, /Lifts are listed for the whole trip[\s\S]*Change at Central[\s\S]*Get off at Egmore\s+Lifts at entrances A2, B1/);
+      await layout(page);
+      await page.locator("#lifts-on").scrollIntoViewIfNeeded(); await shot(page, `lifts-${kind.replaceAll(" ", "-")}`);
+      // It stays on for the next trip. Little Mount lists no lift to its platforms, nor does any page cover the Yellow Line at Vadapalani.
+      await ticket("little-mount", "porur-junction");
+      await page.waitForSelector("#lifts li.ask");
+      assert.deepEqual(await page.locator("#lifts li").evaluateAll((all) => all.map((x) => x.className)), ["ask", "yes", "ask", "yes"]);
+      if (!ta) assert.match(await text(page, "#lifts"), /Some parts are not confirmed[\s\S]*Not confirmed[\s\S]*Station phone: 044 2379 2036/);
+      assert.equal(await page.locator('#lifts a[href="tel:04423792036"]').count(), 1);
+      await layout(page);
+      await page.locator("#lifts").scrollIntoViewIfNeeded(); await shot(page, `lifts-ask-${kind.replaceAll(" ", "-")}`);
+      assert.equal(asked.length, 1);
+      await page.click("#lifts-on");
+      assert.equal(await page.locator("#lifts").isVisible(), false);
       assert.deepEqual(page.errors, []);
       await page.close();
     });

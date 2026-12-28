@@ -38,7 +38,7 @@ async function desktop() {
   assert.match(fare, /Change at Alandur\s+Get off on Platform 2\. Go to Platform 4 on the upper level\. Board the Green Line train towards Central to reach Vadapalani/);
   assert.match(fare, /Change at Vadapalani\s+Get off on Platform 2\. Follow the signs to the Yellow Line\. Board the Yellow Line train towards Poonamallee Bypass\./);
   await page.click('[data-trip="back"]');
-  assert.match(await text(page, "#fare"), /Start at Poonamallee Bypass\s+Follow the signs to the platform\. Board the Yellow Line/);
+  assert.match(await text(page, "#fare"), /Start at Poonamallee Bypass\s+Go to Platform 2\. Board the Yellow Line/);
   await page.click('[data-trip="new"]');
   await ask("alandur", "alandur");
   assert.match(await text(page, "#trip-say"), /two different stations/);

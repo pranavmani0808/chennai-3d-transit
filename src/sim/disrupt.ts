@@ -1,5 +1,5 @@
 import type { Line, Station } from "./network.ts";
-import { DWELL, legMotion, legTime, SERVICE_END, SERVICE_START, TURNAROUND, type Direction, type LineTimetable } from "./timetable.ts";
+import { DWELL, legMotion, legTime, TURNAROUND, type Direction, type LineTimetable } from "./timetable.ts";
 
 /** Shortest time between one train leaving a platform and the next one reaching it (s). */
 export const GAP = 90;
@@ -64,15 +64,7 @@ export interface Spot {
  */
 export function play(table: LineTimetable, { holds, closures }: Disruption): Played {
   const { line } = table;
-  const half = table.cycle / 2;
-  const queue: { id: string; dir: Direction; due: number }[] = [];
-  table.trains.forEach((t, i) => {
-    for (let k = -1; ; k++) {
-      const due = SERVICE_START + i * line.headway + k * half;
-      if (due > SERVICE_END) break;
-      if (due >= SERVICE_START) queue.push({ id: t.id, dir: k % 2 === 0 ? 1 : -1, due });
-    }
-  });
+  const queue = table.trips.flatMap((trips, i) => trips.map((t) => ({ id: table.trains[i].id, dir: t.dir, due: t.dep })));
   queue.sort((a, b) => a.due - b.due);
 
   const trains = new Map<string, PlayedTrip[]>();

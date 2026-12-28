@@ -1,0 +1,224 @@
+{
+ "blue": {
+  "wimco-nagar-depot": [
+   1,
+   null
+  ],
+  "wimco-nagar": [
+   1,
+   2
+  ],
+  "thiruvottriyur": [
+   1,
+   2
+  ],
+  "thiruvottiyur-theradi": [
+   1,
+   2
+  ],
+  "kaladipet": [
+   1,
+   2
+  ],
+  "tollgate": [
+   1,
+   2
+  ],
+  "new-washermanpet": [
+   1,
+   2
+  ],
+  "tondiarpet": [
+   1,
+   2
+  ],
+  "sir-theagaraya-college": [
+   1,
+   2
+  ],
+  "washermanpet": [
+   1,
+   2
+  ],
+  "mannadi": [
+   1,
+   2
+  ],
+  "high-court": [
+   1,
+   2
+  ],
+  "central": [
+   5,
+   6
+  ],
+  "government-estate": [
+   1,
+   2
+  ],
+  "lic": [
+   1,
+   2
+  ],
+  "thousand-lights": [
+   1,
+   2
+  ],
+  "ag-dms": [
+   1,
+   2
+  ],
+  "teynampet": [
+   1,
+   2
+  ],
+  "nandanam": [
+   1,
+   2
+  ],
+  "saidapet": [
+   1,
+   2
+  ],
+  "little-mount": [
+   1,
+   2
+  ],
+  "guindy": [
+   1,
+   2
+  ],
+  "alandur": [
+   1,
+   2
+  ],
+  "nanganallur-road": [
+   1,
+   2
+  ],
+  "meenambakkam": [
+   1,
+   2
+  ],
+  "chennai-international-airport": [
+   null,
+   1
+  ]
+ },
+ "green": {
+  "central": [
+   null,
+   null
+  ],
+  "egmore": [
+   1,
+   2
+  ],
+  "nehru-park": [
+   1,
+   2
+  ],
+  "kilpauk": [
+   1,
+   2
+  ],
+  "pachaiyappa-s-college": [
+   1,
+   2
+  ],
+  "shenoy-nagar": [
+   1,
+   2
+  ],
+  "anna-nagar-east": [
+   1,
+   2
+  ],
+  "anna-nagar-tower": [
+   1,
+   2
+  ],
+  "thirumangalam": [
+   1,
+   2
+  ],
+  "koyambedu": [
+   1,
+   2
+  ],
+  "cmbt": [
+   1,
+   2
+  ],
+  "arumbakkam": [
+   1,
+   2
+  ],
+  "vadapalani": [
+   1,
+   2
+  ],
+  "ashok-nagar": [
+   1,
+   2
+  ],
+  "ekkattuthangal": [
+   1,
+   2
+  ],
+  "alandur": [
+   3,
+   4
+  ],
+  "st-thomas-mount": [
+   null,
+   1
+  ]
+ },
+ "yellow": {
+  "poonamallee-bypass": [
+   2,
+   1
+  ],
+  "poonamallee": [
+   2,
+   1
+  ],
+  "mullaithottam": [
+   2,
+   1
+  ],
+  "karayanchavadi": [
+   2,
+   1
+  ],
+  "kumananchavadi": [
+   2,
+   1
+  ],
+  "kattupakkam": [
+   2,
+   1
+  ],
+  "iyyappanthangal": [
+   2,
+   1
+  ],
+  "thelliyaragaram": [
+   2,
+   1
+  ],
+  "porur-bypass": [
+   2,
+   1
+  ],
+  "porur-junction": [
+   2,
+   1
+  ],
+  "vadapalani": [
+   null,
+   null
+  ]
+ }
+}

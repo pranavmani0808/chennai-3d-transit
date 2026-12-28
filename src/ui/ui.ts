@@ -13,7 +13,9 @@ import type { Quality } from "../render/env.ts";
 import { current, nameIn, nameOf, onLang, say, setLang, tr, type Lang } from "./lang.ts";
 import { drawNetwork } from "./map.ts";
 import { boxOf, height, spot, width } from "./page.ts";
+import { keep } from "./keep.ts";
 import { LastTrain } from "./last.ts";
+import type { Lifts } from "./lifts.ts";
 import { voice } from "./voice.ts";
 
 /** Farther than this from every station (km), someone is not in Chennai. */
@@ -59,6 +61,8 @@ const h = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const minutes = (s: number) => (s < 45 ? h(tr("less than 1 min")) : tr("{n} min", { n: Math.round(s / 60) }));
 /** Trains this many seconds apart belong to different days. */
 const OVERNIGHT = 7200;
+/** Within this distance someone is at the station, not just near it (km). */
+const AT = 0.3;
 const clockAt = (s: number) => {
   const m = Math.floor(s / 60) % 1440;
   return `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, "0")} ${m < 720 ? "AM" : "PM"}`;
@@ -185,6 +189,11 @@ export class Ui {
       if (act === "back") {
         [from.value, to.value] = [to.value, from.value];
         this.showFare(from.value, to.value);
+      } else if (act === "lifts") {
+        this.stepFree = !this.stepFree;
+        keep.set("lifts", this.stepFree ? "on" : "off");
+        $("#lifts-on").setAttribute("aria-pressed", String(this.stepFree));
+        void this.showLifts();
       } else if (act === "listen") voice.speak(this.spoken());
       else if (act === "new") {
         to.value = "";
@@ -219,6 +228,7 @@ export class Ui {
 
   /** Say everything again in the language just chosen. */
   private relang() {
+    this.showHere();
     this.fillOptions();
     const b = $("#lang");
     b.textContent = current() === "ta" ? "EN" : "தமிழ்";
@@ -324,7 +334,7 @@ export class Ui {
       const list = t.trains.filter((x) => x.running && x.to === end).sort((a, b) => a.endIn - b.endIn);
       return list.length ? `<section data-key="${t.line.id}${dir}"><p class="way"><i class="dot" style="--c:${t.line.colour}"></i>${tr("{line} to <b>{end}</b>", { line: ln(t.line), end: brief(end) })}</p>${list.map((x) => `<button type="button" data-key="${x.id}" data-train="${x.id}" aria-pressed="${this.act.watching() === x}"><b>${x.phase === "moving" ? tr("Next stop {s}", { s: nm(x.next) }) : tr("At {s}", { s: nm(x.last) })}</b><span>${x.phase === "turning" ? tr("Turning round") : x.next === x.last ? tr("Trip ends here") : `${x.phase === "moving" ? "" : `${tr("Next stop {s}", { s: nm(x.next) })}, `}${minutes(x.nextIn)}`}</span></button>`).join("")}</section>` : "";
     }));
-    return groups.join("") || `<p>${tr("No trains now. Service runs from about 5 AM to 11 PM.")}</p>`;
+    return groups.join("") || `<p>${tr("No trains now. Blue and Green run from about 5 AM to 11 PM, Yellow from 7 AM to 9 PM.")}</p>`;
   }
 
   /** Every station once, under the first of its lines. */
@@ -360,7 +370,7 @@ export class Ui {
       return `<li><p><i class="dot" style="--c:${s.line.colour}"></i>${tr("{line} to <b>{end}</b>", { line: ln(s.line), end: brief(terminus(s, dir)) })}${say && ` <em>${say}</em>`}</p>
         <ol>${tonight.map((t) => `<li>${closed ? "" : `<b>${t < 45 ? tr("now") : tr("{n} min", { n: Math.round(t / 60) })}</b>`}<span>${clockAt(now + t)}</span></li>`).join("")}</ol></li>`;
     })).join("");
-    return `<p class="kind">${tr(running ? "Next trains" : "No trains now. Service runs from about 5 AM to 11 PM.")}</p><ul class="next">${rows}</ul>`;
+    return `<p class="kind">${tr(running ? "Next trains" : "No trains now. Blue and Green run from about 5 AM to 11 PM, Yellow from 7 AM to 9 PM.")}</p><ul class="next">${rows}</ul>`;
   }
 
   /** Open the ticket panel, asking only for what isn't known. */
@@ -387,6 +397,21 @@ export class Ui {
     $("#fare").hidden = true;
   }
 
+  /** The station the person said they are at, or the nearest one to them. Looking at other stations does not change it. */
+  private here: string | null = null;
+
+  /** The label at the top. Pressing it asks again. */
+  private showHere(): void {
+    const at = $("#at");
+    at.hidden = !this.here;
+    if (!this.here) return;
+    const near = this.nearest?.id === this.here && this.nearest.km > AT;
+    at.innerHTML = tr(near ? "Nearest to you: <b>{s} Metro</b>" : "You are at <b>{s} Metro</b>", { s: nm(this.net.byId.get(this.here)![0]) });
+    at.title = tr("Change station");
+    at.onclick = () => this.askWhere();
+    this.drawn = "";
+  }
+
   /** Ask where the person is, then open the nearest or chosen station. */
   askWhere(): void {
     const box = $<HTMLDialogElement>("#where");
@@ -394,14 +419,19 @@ export class Ui {
     const here = $<HTMLSelectElement>("#here");
     const locate = $<HTMLButtonElement>("#locate");
     here.innerHTML = this.stationOptions(false);
+    if (this.here) here.value = this.here;
+    locate.disabled = false;
+    say("");
     const go = (id: string) => {
       box.close();
-      this.start = id;
+      this.start = this.here = id;
+      this.showHere();
       this.act.select({ station: id });
       this.act.flyToStation(id);
     };
     $("#pick").onsubmit = (e) => {
       e.preventDefault();
+      this.nearest = null;
       go(here.value);
     };
     $("#skip").onclick = () => box.close();
@@ -482,12 +512,36 @@ export class Ui {
       </div>
       <h3>${tr("How to get there")}</h3>
       <ol class="steps">${this.directions(trip.legs).join("")}</ol>
+      <button type="button" id="lifts-on" data-trip="lifts" aria-pressed="${this.stepFree}" aria-controls="lifts">${tr("Step-free route")}</button>
+      <div id="lifts" aria-live="polite" hidden></div>
       ${this.last.html(from, to)}
       <div class="acts"><button type="button" class="primary" data-trip="new">${tr("New trip")}</button><button type="button" data-trip="back">${tr("Return trip")}</button>${voice.works ? `<button type="button" data-trip="listen">${tr("Listen")}</button>` : ""}</div>
-      <p class="note">${tr("One adult, full fare by distance. Mobile QR tickets are reported to cost 20% less. Platform numbers come from public guides, so check the station signs.")}</p>`;
+      <p class="note">${tr("One adult, from Chennai Metro's fare table of 9 October 2026. Mobile QR tickets cost 20% less. Platform numbers are from its station pages, so check the signs on the day.")}</p>`;
+    void this.showLifts();
     $("#trip").hidden = true;
     box.hidden = false;
     $("#ticket").scrollTop = 0;
+  }
+
+  /** Kept for the next trip too, once someone asks for it. */
+  private stepFree = keep.get("lifts") === "on";
+  private lifts: Promise<Lifts> | null = null;
+
+  /** Where Chennai Metro lists lifts along the trip. The list loads the first time it is wanted. */
+  private async showLifts(): Promise<void> {
+    const box = $("#lifts");
+    box.hidden = !this.stepFree;
+    if (!this.stepFree || !this.trip) return;
+    const { legs } = planTrip(this.net, this.trip.from, this.trip.to)!;
+    if (!this.lifts) box.textContent = tr("Loading…");
+    this.lifts ??= import("./lifts.ts").then(({ Lifts }) => Lifts.load(`${import.meta.env.BASE_URL}data/`));
+    try {
+      box.innerHTML = (await this.lifts).html(legs);
+    } catch (e) {
+      console.error(e);
+      this.lifts = null;
+      box.textContent = tr("The list of lifts could not load. Check your connection, then try again.");
+    }
   }
 
   /** Board, change and get off, one step each, in a language. */
@@ -497,16 +551,16 @@ export class Ui {
     const way = (x: Trip["legs"][number]) => Math.sign(x.to.index - x.from.index);
     const out = legs.map((x, i) => {
       const go = platformOf(x.from, way(x));
-      // At Central the Green Line starts from any of its four platforms.
+      // At Central the Green Line starts from Platform 1 or 2.
       const any = go === null && x.from.id === "central" && x.from.line.id === "green";
       const platform = go && t(x.from.id !== "alandur" ? "Go to <b>Platform {n}</b>." : x.from.line.id === "green" ? "Go to <b>Platform {n}</b> on the upper level." : "Go to <b>Platform {n}</b> on the lower level.", { n: go });
       const end = terminus(x.from, way(x));
       const board = (to: boolean) => t(to ? "Board the <b>{line}</b> train towards <b>{end}</b> to reach <b>{to}</b>." : "Board the <b>{line}</b> train towards <b>{end}</b>.", { line: t(x.from.line.name), end: h(short(nameIn(l, end))), to: nameHere(x.to) });
       const stops = t(x.stops > 1 ? "{n} stops" : "1 stop", { n: x.stops });
       const last = legs[i - 1];
-      if (!last) return { title: t("Start at {s}", { s: nameHere(x.from) }), text: [platform || t(any ? "Check the display for Platform 1, 2, 3 or 4." : "Follow the signs to the platform."), board(false)], stops, colours: [x.from.line.colour, ""] as [string, string] };
+      if (!last) return { title: t("Start at {s}", { s: nameHere(x.from) }), text: [platform || t(any ? "Check the display for Platform 1 or 2." : "Follow the signs to the platform."), board(false)], stops, colours: [x.from.line.colour, ""] as [string, string] };
       const off = platformOf(last.to, way(last));
-      const walk = platform || (any ? t("Go to the Green Line and check the display for Platform 1, 2, 3 or 4.") : t("Follow the signs to the {line}.", { line: t(x.from.line.name) }));
+      const walk = platform || (any ? t("Go to the Green Line and check the display for Platform 1 or 2.") : t("Follow the signs to the {line}.", { line: t(x.from.line.name) }));
       return { title: t("Change at {s}", { s: nameHere(x.from) }), text: [off ? t("Get off on <b>Platform {n}</b>.", { n: off }) : t("Get off."), walk, board(end !== x.to)], stops, colours: [last.from.line.colour, x.from.line.colour] as [string, string] };
     });
     const end = legs[legs.length - 1].to;
@@ -741,7 +795,10 @@ export class Ui {
   /** The part of the screen the panels leave free, or null while a sheet covers the card. */
   private room(): Room | null {
     const [top, card] = [boxOf($("#top")), boxOf(this.card)];
-    if (!this.sheets) return { x: top.right, y: 8, w: (card.width ? card.left : boxOf($("#map")).left) - top.right, h: height() - $("#credits").offsetHeight - 12 };
+    if (!this.sheets) {
+      const y = Math.max(8, boxOf($("#at")).bottom);
+      return { x: top.right, y, w: (card.width ? card.left : boxOf($("#map")).left) - top.right, h: height() - $("#credits").offsetHeight - 4 - y };
+    }
     if (!card.width) return null;
     const beside = card.left > width() / 3;
     return { x: 0, y: top.bottom + 4, w: beside ? card.left : width(), h: (beside ? boxOf($("#credits")).top : card.top) - top.bottom - 8 };

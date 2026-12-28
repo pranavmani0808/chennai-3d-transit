@@ -1,10 +1,11 @@
-import type { Line, Station } from "./network.ts";
+import type { Line, Service, Station } from "./network.ts";
 
 export const VMAX = 22.2;
 export const ACCEL = 1.0;
 export const DECEL = 1.1;
 export const DWELL = 30;
-export const TURNAROUND = 150;
+export const TURNAROUND = 130;
+/** The hours most trains run, for the clock and the control room. Each line has its own first and last trains. */
 export const SERVICE_START = 5 * 3600;
 export const SERVICE_END = 23 * 3600;
 const DAY = 86400;
@@ -95,31 +96,54 @@ export interface TrainState {
   since: number;
 }
 
+export interface Trip {
+  dir: Direction;
+  /** When it leaves its first station (s after midnight). */
+  dep: number;
+  /** The train waits in the depot, not beyond the platform, until this trip. */
+  parked: boolean;
+}
+
+const clock = (s: string): number => Number(s.slice(0, 2)) * 3600 + Number(s.slice(3)) * 60;
+
+/** One direction's departures: the first train, then every so many minutes for that hour, then the last train. */
+function departures({ first, last, every }: Service, side: 0 | 1): number[] {
+  const end = clock(last[side]);
+  const out: number[] = [];
+  for (let t = clock(first[side]); t < end - 60; t += every.find(([hour]) => t < hour * 3600)![1] * 60) out.push(t);
+  return [...out, end];
+}
+
 /** One line's timetable. Every position is a pure function of the time of day. */
 export class LineTimetable {
   readonly line: Line;
   /** Calls in each direction: [towards the last station, back to the first]. */
   readonly calls: Record<Direction, Call[]>;
   readonly runTime: number;
-  readonly cycle: number;
-  readonly fleet: number;
-  readonly turn: number;
   readonly trains: TrainState[];
+  /** Each train's trips for the day, in the order of `trains`. */
+  readonly trips: Trip[][] = [];
+  private readonly leaves: Record<Direction, { dep: number; train: number }[]> = { 1: [], [-1]: [] } as unknown as Record<Direction, { dep: number; train: number }[]>;
   private readonly m: Motion = { s: 0, v: 0, a: 0 };
   private readonly reverseTime = legTime(REVERSE_M, REVERSE_VMAX);
 
-  constructor(line: Line) {
+  constructor(line: Line, day: "week" | "sunday" = "week") {
     this.line = line;
     const stops = line.stations.filter((s) => s.stop);
     this.calls = { 1: callsFor(stops), [-1]: callsFor([...stops].reverse()) } as Record<Direction, Call[]>;
     this.runTime = this.calls[1][stops.length - 1].arrive;
-    // Round the round trip up to whole headways; the slack is spent turning round.
-    this.fleet = Math.ceil((2 * (this.runTime + TURNAROUND)) / line.headway);
-    this.cycle = this.fleet * line.headway;
-    this.turn = this.cycle / 2 - this.runTime;
+    const due = ([1, -1] as const).flatMap((dir) => departures(line.service[day], dir === 1 ? 0 : 1).map((dep) => ({ dep, dir }))).sort((a, b) => a.dep - b.dep);
+    for (const { dep, dir } of due) {
+      // The train that came in last goes out again. Any that were ready before it go to the depot until they are needed.
+      const ready = this.trips.map((t, train) => ({ train, at: t.at(-1)!.dep + this.runTime, dir: t.at(-1)!.dir })).filter((t) => t.dir !== dir && t.at + TURNAROUND <= dep).sort((a, b) => b.at - a.at);
+      const before = this.leaves[dir].at(-1)?.dep ?? -Infinity;
+      const train = ready[0]?.train ?? this.trips.push([]) - 1;
+      this.trips[train].push({ dir, dep, parked: !ready.length || ready[0].at + TURNAROUND <= before });
+      this.leaves[dir].push({ dep, train });
+    }
     const first = stops[0];
     const last = stops[stops.length - 1];
-    this.trains = Array.from({ length: this.fleet }, (_, i) => ({
+    this.trains = this.trips.map((_, i) => ({
       id: `${line.name.split(" ")[0]} ${String(i + 1).padStart(2, "0")}`,
       line, running: false, dir: 1, d: first.d, v: 0, a: 0, phase: "stopped", door: 0, crossing: false,
       from: first, to: last, last: first, next: last, nextIn: 0, endIn: 0, since: 0,
@@ -136,23 +160,20 @@ export class LineTimetable {
   }
 
   private place(t: TrainState, i: number, time: number): boolean {
-    const half = this.cycle / 2;
-    const since = time - SERVICE_START - i * this.line.headway;
-    const k = Math.floor(since / half);
-    const u = since - k * half;
-    const departed = time - u;
-    const inService = (dep: number) => dep >= SERVICE_START - 1e-6 && dep <= SERVICE_END + 1e-6;
-    const dir: Direction = k % 2 === 0 ? 1 : -1;
-    if (u < this.runTime) {
-      if (!inService(departed)) return false;
-      this.onRun(t, dir, u);
+    const trips = this.trips[i];
+    const k = trips.findLastIndex((x) => x.dep <= time);
+    const now = trips[k];
+    if (now && time - now.dep < this.runTime) {
+      this.onRun(t, now.dir, time - now.dep);
       return true;
     }
-    // Turning round: shown until it reaches the siding, and again once a next trip is due.
-    const w = u - this.runTime;
-    const leaving = departed + half;
-    if (w < this.turn / 2 ? !inService(departed) : !inService(leaving)) return false;
-    this.onTurn(t, dir, w);
+    // Turning round: always shown on the way to the siding and back, and in it unless the train goes to the depot.
+    const next = trips[k + 1];
+    const w = now ? time - now.dep - this.runTime : Infinity;
+    const wait = next ? next.dep - time : Infinity;
+    const reach = DWELL + this.reverseTime;
+    if (w > reach && wait > reach && (!next || next.parked)) return false;
+    this.onTurn(t, now?.dir ?? (-next.dir as Direction), w, next && (!next.parked || wait <= reach) ? wait : Infinity);
     return true;
   }
 
@@ -184,26 +205,27 @@ export class LineTimetable {
   }
 
   /** Arrive, run into the siding on the other track, change ends, come back and board. */
-  private onTurn(t: TrainState, dir: Direction, w: number) {
+  private onTurn(t: TrainState, dir: Direction, w: number, wait: number) {
     const back = -dir as Direction;
     const end = this.calls[dir][this.calls[dir].length - 1].station;
-    const wait = this.turn - w;
     const R = this.reverseTime;
     t.crossing = false;
-    if (w < DWELL) {
+    // At the platform, or on the way to the depot: this trip has ended and no other is due.
+    if (w < DWELL || wait === Infinity) {
       this.route(t, dir);
-      this.halt(t, end.d, "stopped", doorAt(w, DWELL));
+      if (w < DWELL) this.halt(t, end.d, "stopped", doorAt(w, DWELL));
       t.last = t.next = end;
       t.nextIn = t.endIn = 0;
       t.since = this.runTime + w;
-      return;
+      if (w < DWELL) return;
+    } else {
+      this.route(t, back);
+      t.last = end;
+      t.next = this.calls[back][1].station;
+      t.nextIn = wait + this.calls[back][1].arrive;
+      t.endIn = wait + this.runTime;
+      t.since = -wait;
     }
-    this.route(t, back);
-    t.last = end;
-    t.next = this.calls[back][1].station;
-    t.nextIn = wait + this.calls[back][1].arrive;
-    t.endIn = wait + this.runTime;
-    t.since = -wait;
     if (w < DWELL + R) {
       const m = legMotion(REVERSE_M, w - DWELL, this.m, REVERSE_VMAX);
       t.dir = dir;
@@ -245,15 +267,11 @@ export class LineTimetable {
     const call = calls.find((c) => c.station === station);
     const out: Run[] = [];
     if (!call || call === calls[calls.length - 1]) return out;
-    const h = this.line.headway;
-    const first = dir === 1 ? 0 : this.cycle / 2;
-    const n0 = -Math.floor(first / h);
     // Last night's trains can still be running after midnight.
     for (const day of [-DAY, 0, DAY])
-      for (let n = Math.max(n0, Math.ceil((time - day - call.depart - SERVICE_START - first) / h)); out.length < count; n++) {
-        const dep = SERVICE_START + first + n * h;
-        if (dep > SERVICE_END) break;
-        out.push({ began: day + dep, arrive: day + dep + call.arrive, depart: day + dep + call.depart, train: this.trains[((n % this.fleet) + this.fleet) % this.fleet] });
+      for (const { dep, train } of this.leaves[dir]) {
+        if (out.length === count) return out;
+        if (day + dep + call.depart >= time) out.push({ began: day + dep, arrive: day + dep + call.arrive, depart: day + dep + call.depart, train: this.trains[train] });
       }
     return out;
   }

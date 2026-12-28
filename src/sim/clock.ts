@@ -4,6 +4,9 @@ const wrap = (t: number) => ((t % DAY) + DAY) % DAY;
 /** Seconds after midnight in Chennai (India has one time zone, UTC+5:30, and no daylight saving). */
 export const chennaiNow = (ms = Date.now()) => wrap(ms / 1000 + 5.5 * 3600);
 
+/** Day of the week in Chennai, 0 for Sunday. */
+export const chennaiDay = (ms = Date.now()) => new Date(ms + 5.5 * 3600_000).getUTCDay();
+
 /** Simulation time of day. Speed changes ease in; "live" follows the real clock. */
 export class SimClock {
   time = chennaiNow();

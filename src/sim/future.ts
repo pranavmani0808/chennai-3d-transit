@@ -40,7 +40,7 @@ export type FutureJson = {
 };
 
 export function readFuture(json: FutureJson): Future {
-  const net = buildNetwork({ tail: 0, fares: [], lines: json.lines as unknown as MetroJson["lines"] });
+  const net = buildNetwork({ tail: 0, fares: {}, lines: json.lines as unknown as MetroJson["lines"] });
   const sections = json.lines.flatMap((l, i) => l.sections.map((s) => ({ ...s, line: net.lines[i] })));
   // The curve through the points is a little longer than the straight pieces between them.
   for (const l of net.lines) sections.filter((s) => s.line === l).at(-1)!.b = l.alignment.length;

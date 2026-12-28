@@ -1,8 +1,9 @@
 import type { Engine } from "./scene.ts";
-import { SimClock } from "./sim/clock.ts";
+import { chennaiDay, SimClock } from "./sim/clock.ts";
 import { buildNetwork, type MetroJson } from "./sim/network.ts";
 import { LineTimetable } from "./sim/timetable.ts";
 import type { Quality } from "./render/env.ts";
+import { keep } from "./ui/keep.ts";
 import { setLang, tr, type Lang } from "./ui/lang.ts";
 import { SimpleMap } from "./ui/map.ts";
 import { keepWhole } from "./ui/page.ts";
@@ -13,12 +14,6 @@ const query = new URLSearchParams(location.search);
 const testing = query.has("shot");
 /** Show the simple map this long after opening, if the city is not ready (ms). */
 const PATIENCE = 2500;
-
-/** What this person's device settled on last time. Private windows may refuse to keep it. */
-const keep = {
-  get: (k: string) => { try { return testing ? null : localStorage.getItem(k); } catch { return null; } },
-  set: (k: string, v: string) => { try { if (!testing) localStorage.setItem(k, v); } catch { /* It is only a shortcut. */ } },
-};
 
 /** Why to start with the simple map, or nothing when the device should manage 3D. */
 function tooWeak(): string {
@@ -47,7 +42,7 @@ async function start() {
   const res = await fetch(`${BASE}metro.json`);
   if (!res.ok) throw new Error(`metro.json: HTTP ${res.status}`);
   const net = buildNetwork((await res.json()) as MetroJson);
-  const tables = net.lines.map((l) => new LineTimetable(l));
+  const tables = net.lines.map((l) => new LineTimetable(l, chennaiDay() === 0 ? "sunday" : "week"));
   const clock = new SimClock();
   // Links such as ?t=12:00&at=alandur&light=22 open a set view; the screenshot checks use them too.
   const t = query.get("t")?.match(/^(\d{1,2}):(\d{2})$/);

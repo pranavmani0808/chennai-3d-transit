@@ -39,6 +39,7 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 - `src/sim/disrupt.ts`, `src/ui/control.ts`: the control room, a practice copy of the timetable where trains can be delayed and stations closed. It never touches the passenger timetable.
 - `src/sim/door.ts`, `src/ui/door.ts`, `pipeline/build_places.py`: door-to-door trips. Places come from OpenStreetMap (the queries are in `pipeline/*.overpassql`) and load only when wanted. Street distance is the straight distance times 1.3, not a routed path.
 - `src/ui/last.ts`: the last train for a trip, a reminder on the page (kept in localStorage), and a calendar file whose alarm works with the page closed.
+- `src/ui/lifts.ts`, `pipeline/build_access.py`: the step-free route. It shows only the lifts a station's page lists and calls the rest "not confirmed". The list loads only when wanted. To update it, save each page from chennaimetrorail.org/station-information/ into `data-cache/access/cmrl/`, run the script, then `build_metro.py`.
 - `src/ui/voice.ts`: spoken guidance with the voices already on the device, off until turned on in Filters.
   `pipeline/build_future.py` and `build_future_city.py` make their data from `data-cache/phase2` and `data-cache/south`; the opening dates and their sources are at the top of the first.
 - `src/vendor/cm3d/`: train and station models from chennai-metro-3d.
@@ -47,9 +48,12 @@ Links can open a set view: `?at=alandur&t=21:00&rain`, `?q=low`, `?debug` for fr
 
 ## What is modelled, not measured
 
-- Trains reach 80 km/h and stop for 30 s. Blue and Green run every 6 minutes and Yellow every 8, from about 5 AM to 11 PM.
-  The number of trains follows from that.
-- Fares use the distance bands reported for the February 2021 revision, along track distance. They are not from an official fare table.
+- Trains reach 80 km/h and stop for 30 s. When they leave the ends of each line, and how often, follows Chennai Metro's timetable
+  of 24 November 2026 (at the top of `pipeline/build_metro.py`), with its Sunday timings on Sundays. Times at the stations between
+  are worked out. It does not know public holidays, the extra weekday peak trains between Washermenpet and Alandur, or that some
+  Green Line trains go on to the Airport.
+- Fares are Chennai Metro's own table of 9 October 2026, in `pipeline/cmrl-fares.txt`.
+- Platform numbers and lifts are from Chennai Metro's station pages, read on 28 December 2026. Nobody has checked them on site.
 
 ## Credits
 
