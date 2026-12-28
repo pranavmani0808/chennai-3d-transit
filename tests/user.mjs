@@ -563,7 +563,21 @@ groups.where = async () => {
       if (!extra) assert.equal(await text(page, "#at"), "You are at Alandur Metro");
       await layout(page);
       await shot(page, `at-${slug}`);
+      // It is where every trip starts: the ticket, the next trains and door to door.
+      await page.click('button[data-tab="ticket"]:visible');
+      assert.equal(await page.inputValue("#from"), "alandur");
+      await page.selectOption("#to", "guindy"); await page.click('#trip [type="submit"]');
+      await page.click('[data-trip="back"]'); await page.click('[data-trip="new"]');
+      assert.equal(await page.inputValue("#from"), "alandur", "a new trip starts here again");
+      await page.click('[data-way="door"]'); await page.waitForSelector("#door-from");
+      const place = await page.inputValue("#door-from");
+      assert.equal(place, extra ? "ஆலந்தூர்" : "Alandur");
+      await page.click("#ticket-close");
+      await page.click('button[data-tab="next"]:visible');
+      assert.equal(await page.inputValue("#next-at"), "alandur");
+      await page.click("#next-close");
       await page.click("#at"); await go("nandanam");
+      assert.equal(await page.evaluate(() => document.querySelector("#door-from").value), extra ? "நந்தனம்" : "Nandanam");
       await layout(page); await shot(page, `at-${slug}-inside`);
       assert.deepEqual(page.errors, []);
       await page.close();

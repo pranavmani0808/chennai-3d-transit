@@ -197,6 +197,7 @@ export class Ui {
       } else if (act === "listen") voice.speak(this.spoken());
       else if (act === "new") {
         to.value = "";
+        this.start = this.here ?? this.start;
         this.askTrip();
         to.focus();
       }
@@ -376,7 +377,7 @@ export class Ui {
   /** Open the ticket panel, asking only for what isn't known. */
   private openTicket(trip: { from?: string; to?: string }): void {
     const [from, to] = [$<HTMLSelectElement>("#from"), $<HTMLSelectElement>("#to")];
-    if (trip.from) this.start = trip.from;
+    this.start = trip.from ?? this.here ?? this.start;
     to.value = trip.to ?? "";
     this.openTab("ticket");
     this.askTrip();
@@ -426,6 +427,8 @@ export class Ui {
       box.close();
       this.start = this.here = id;
       this.showHere();
+      $<HTMLSelectElement>("#next-at").value = id;
+      void this.door?.then((d) => d.startAt(id));
       this.act.select({ station: id });
       this.act.flyToStation(id);
     };
@@ -480,6 +483,7 @@ export class Ui {
       now: () => this.clock.time,
       clockAt,
       far: FAR,
+      here: this.here,
       last: (from, to, reach) => this.last.html(from, to, reach),
       ticket: (from, to) => {
         this.start = from;

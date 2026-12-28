@@ -21,6 +21,8 @@ export interface Doors {
   last(from: string, to: string, reach: number): string;
   /** Farther than this from every station is not Chennai (km). */
   far: number;
+  /** The station the person is at, if known. */
+  here: string | null;
 }
 
 /** A box to type a place in, with a list of matches. */
@@ -109,6 +111,9 @@ export class DoorToDoor {
   private readonly tables: LineTimetable[];
   private readonly on: Doors;
   private readonly places: Place[];
+  private readonly stations = new Map<string, Place>();
+  /** The starting place filled in for them, which a new station may replace. */
+  private mine: Place | null = null;
   private from!: PlaceBox;
   private to!: PlaceBox;
   private answer: { from: Place; to: Place; time: number; found: Answer } | null = null;
@@ -123,8 +128,17 @@ export class DoorToDoor {
   private constructor(box: HTMLElement, net: Network, tables: LineTimetable[], on: Doors, places: Place[]) {
     [this.box, this.net, this.tables, this.on] = [box, net, tables, on];
     const stations = [...net.byId.values()].map((all) => all.find((s) => s.stop)).filter((s) => !!s);
-    this.places = [...stations.map((s) => ({ name: s.name, nameTa: s.nameTa, near: "Metro station", also: "", x: s.x, z: s.z, rank: -0.5 })), ...places];
+    for (const s of stations) this.stations.set(s.id, { name: s.name, nameTa: s.nameTa, near: "Metro station", also: "", x: s.x, z: s.z, rank: -0.5 });
+    this.places = [...this.stations.values(), ...places];
     this.build();
+    if (on.here) this.startAt(on.here);
+  }
+
+  /** Start from this station, unless they have chosen a place themselves. */
+  startAt(id: string): void {
+    if (this.from.place !== this.mine) return;
+    this.mine = this.stations.get(id) ?? null;
+    this.from.set(this.mine);
   }
 
   /** Draw everything in the current language, keeping what was chosen. */
