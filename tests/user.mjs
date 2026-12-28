@@ -1291,6 +1291,57 @@ groups.control = async () => {
   }
 };
 
+groups.door = async () => {
+  for (const [kind, base, extra] of [["laptop", DESK, ""], ["phone", PHONE, "&view=simple"], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&view=simple&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, "&view=simple"]]) {
+    await check(`door to door, ${kind}: T. Nagar to Marina Beach, and back`, async () => {
+      const page = await open(`t=12:00&q=low${extra}`, base);
+      const ta = kind.includes("Tamil");
+      const asked = [];
+      page.on("request", (r) => asked.push(r.url()));
+      await page.click('button[data-tab="ticket"]:visible');
+      assert.ok(!asked.some((u) => u.includes("places.json")), "places load only when wanted");
+      await page.click('[data-way="door"]');
+      await page.waitForSelector("#door-from");
+      await page.fill("#door-from", ta ? "தி. நகர்" : "t nagar");
+      await page.waitForSelector("#door-from-list li");
+      await shot(page, `door-list-${kind.replaceAll(" ", "-")}`);
+      await page.press("#door-from", "Enter");
+      await page.fill("#door-to", ta ? "மெரினா" : "marina beach");
+      await page.click("#door-to-list li >> nth=0");
+      await page.waitForSelector("#door-way .sum");
+      const way = await text(page, "#door-way");
+      if (ta) assert.doesNotMatch(way.replace(/[AP]M/g, ""), /[A-Za-z]{3,}/);
+      else assert.match(way, /Thiyagaraya Nagar to Marina Beach[\s\S]*Total time[\s\S]*\d+ min[\s\S]*₹\d+[\s\S]*Teynampet[\s\S]*Blue Line to[\s\S]*Leaves Teynampet at 12:\d\d PM[\s\S]*Get off at[\s\S]*to Marina Beach/);
+      await layout(page);
+      await page.evaluate(() => { const t = document.querySelector("#ticket"); t.scrollTop = document.querySelector("#door-way").offsetTop - t.offsetTop; });
+      await shot(page, `door-${kind.replaceAll(" ", "-")}`);
+      await page.click('[data-door="back"]');
+      if (!ta) assert.match(await text(page, "#door-way"), /Marina Beach to Thiyagaraya Nagar/);
+      // On its side the open panel lies over the header.
+      if (!kind.includes("side")) await page.click("#lang"); await page.waitForTimeout(300);
+      assert.match(await text(page, "#door-way"), ta || kind.includes("side") ? /Total time/ : /மொத்த நேரம்/);
+      await page.click('[data-door="ticket"]');
+      assert.match(await text(page, "#fare"), /₹\d+/);
+      assert.equal(await page.locator("#door").isVisible(), false);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("door to door: unknown words, the same place twice, a near place, and late at night", async () => {
+    const page = await open("t=23:50&view=simple", DESK);
+    await page.click('button[data-tab="ticket"]:visible'); await page.click('[data-way="door"]'); await page.waitForSelector("#door-from");
+    await page.fill("#door-from", "qqzzxx"); assert.match(await text(page, "#door-from-list"), /No place found/);
+    await page.press("#door-from", "Escape"); await page.click('#door [type="submit"]'); assert.match(await text(page, "#door-say"), /Choose a place from the list for both/);
+    await page.fill("#door-from", "mylapore"); await page.press("#door-from", "Enter"); await page.fill("#door-to", "mylapore"); await page.press("#door-to", "Enter");
+    assert.match(await text(page, "#door-say"), /two different places/);
+    await page.fill("#door-to", "kapaleeshwarar temple"); await page.press("#door-to", "Enter");
+    assert.match(await text(page, "#door-way"), /does not help[\s\S]*Walk to/);
+    await page.fill("#door-from", "velachery"); await page.press("#door-from", "Enter"); await page.fill("#door-to", "anna nagar east"); await page.press("#door-to", "Enter");
+    assert.match(await text(page, "#door-way"), /No trains now\. This is the first trip of the morning[\s\S]*at 5:\d\d AM/);
+    await page.close();
+  });
+};
+
 const only = process.argv[2];
 const queue = Object.entries(groups).filter(([n]) => !only || n === only);
 const work = async () => {

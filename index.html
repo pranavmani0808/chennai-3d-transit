@@ -51,6 +51,10 @@
 
     <section id="ticket" class="glass panel" aria-labelledby="ticket-h">
       <header><h2 id="ticket-h">Ticket fare</h2><button type="button" class="close" id="ticket-close" aria-label="Close">✕</button></header>
+      <div class="set two" id="way" role="group" aria-label="Kind of trip">
+        <button type="button" data-way="station" aria-pressed="true">Between stations</button><button type="button" data-way="door" aria-pressed="false">Door to door</button>
+      </div>
+      <div id="door"></div>
       <form id="trip">
         <p id="known" hidden>From <b></b> <button type="button" id="change-from">Change</button></p>
         <label id="ask-from">Where are you starting from? <select id="from"></select></label>

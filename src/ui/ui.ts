@@ -8,6 +8,7 @@ import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from 
 import { tripsBetween, type Ride } from "../sim/trips.ts";
 import { Inside, type Room } from "./inside.ts";
 import type { ControlRoom } from "./control.ts";
+import type { DoorToDoor } from "./door.ts";
 import type { Quality } from "../render/env.ts";
 import { current, nameIn, nameOf, onLang, say, setLang, tr, type Lang } from "./lang.ts";
 import { drawNetwork } from "./map.ts";
@@ -135,6 +136,7 @@ export class Ui {
     const foot = $("#credits");
     new ResizeObserver(() => document.documentElement.style.setProperty("--foot", `${foot.offsetHeight}px`)).observe(foot);
     this.wireTicket();
+    document.querySelectorAll<HTMLElement>("[data-way]").forEach((b) => (b.onclick = () => void this.setWay(b.dataset.way as "station" | "door")));
     this.wireNext();
     this.wireControls(quality);
     this.wireMap();
@@ -221,6 +223,7 @@ export class Ui {
     $("#flat").textContent = tr(this.flat ? "3D view" : "2D view");
     if (this.trip && !$("#fare").hidden) this.showFare(this.trip.from, this.trip.to);
     if (this.start) $("#known b").textContent = nameOf(this.net.byId.get(this.start)![0]);
+    void this.door?.then((d) => d.build());
     if (this.future) this.fillFuture();
     $("#future-at").hidden = true;
     $("#trip-say").textContent = $("#where-say").textContent = "";
@@ -368,6 +371,7 @@ export class Ui {
 
   /** The questions, before the ticket. */
   private askTrip(): void {
+    void this.setWay("station");
     const from = $<HTMLSelectElement>("#from");
     from.value = this.start ?? "";
     $("#trip-say").textContent = "";
@@ -425,6 +429,34 @@ export class Ui {
       );
     };
     box.showModal();
+  }
+
+  private door: Promise<DoorToDoor> | null = null;
+
+  /** Between stations, or from any place to any other. The places load the first time they are wanted. */
+  private async setWay(way: "station" | "door"): Promise<void> {
+    $("#ticket").dataset.way = way;
+    press("[data-way]", (b) => b.dataset.way === way);
+    if (way === "station" || this.door) return;
+    const box = $("#door");
+    box.textContent = tr("Loading…");
+    this.door = import("./door.ts").then(({ DoorToDoor }) => DoorToDoor.load(`${import.meta.env.BASE_URL}data/`, box, this.net, this.tables, {
+      now: () => this.clock.time,
+      clockAt,
+      far: FAR,
+      ticket: (from, to) => {
+        this.start = from;
+        $<HTMLSelectElement>("#from").value = from;
+        $<HTMLSelectElement>("#to").value = to;
+        void this.setWay("station");
+        this.showFare(from, to);
+      },
+    }));
+    await this.door.catch((e) => {
+      console.error(e);
+      this.door = null;
+      box.textContent = tr("The places could not load. Check your connection, then open this again.");
+    });
   }
 
   private showFare(from: string, to: string) {
