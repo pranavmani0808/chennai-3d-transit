@@ -13,7 +13,10 @@ import { Ui, type Actions, type Picked } from "./ui/ui.ts";
 const BASE = `${import.meta.env.BASE_URL}data/`;
 const query = new URLSearchParams(location.search);
 const testing = query.has("shot");
-const street = (query.get("view") ?? keep.get("view")) === "street";
+/** The first 3D city (?view=3d) and the flat map (?view=simple) open only by a link, or the flat one where the street map can't. */
+const view = query.get("view");
+const why = view ? "" : tooWeak();
+const street = !why && view !== "3d" && view !== "simple";
 /** The street map's code and the start of its tiles, fetched beside the metro's data and not after it. */
 const streetCode = street ? import("./street/street.ts") : null;
 streetCode?.catch(() => {});
@@ -21,14 +24,13 @@ if (street) void import("./street/tiles.ts").catch(() => {});
 /** Show the simple map this long after opening, if the city is not ready (ms). */
 const PATIENCE = 2500;
 
-/** Why to start with the simple map, or nothing when the device should manage 3D. */
+/** Why to start with the simple map, or nothing when the device should manage the street map. */
 function tooWeak(): string {
-  const { deviceMemory, connection } = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean; effectiveType?: string } };
+  const { deviceMemory } = navigator as Navigator & { deviceMemory?: number };
   const gl = document.createElement("canvas").getContext("webgl2");
   gl?.getExtension("WEBGL_lose_context")?.loseContext();
   if (!gl) return "This device can't show the 3D city, so here is the simple map.";
   if (deviceMemory && deviceMemory <= 1) return "Showing the simple map, which suits this phone.";
-  if (connection?.saveData || /2g/.test(connection?.effectiveType ?? "")) return "Showing the simple map, to save data.";
   return "";
 }
 
@@ -90,16 +92,10 @@ async function start() {
     plan: (show, free) => map.setPlan(show, free),
     lang: (l) => keep.set("lang", l),
     view: (kind) => {
-      keep.set("view", kind);
-      // The street map starts and ends with a fresh page, so that only one map holds the graphics card.
-      if (kind === "street" || street) {
-        const to = new URL(location.href);
-        to.searchParams.set("view", kind);
-        location.replace(to);
-      } else if (kind === "simple") toSimple("");
-      // Once stopped, the 3D engine can't be started again in the same page.
-      else if (stopped) location.reload();
-      else void load3d();
+      // With a fresh page only one map holds the graphics card.
+      const to = new URL(location.href);
+      to.searchParams.set("view", kind);
+      location.replace(to);
     },
   };
   // The panels talk to whichever map is showing.
@@ -125,11 +121,9 @@ async function start() {
     void map.loadWater(BASE).catch(() => {});
   };
   keepWhole(() => {});
-  const why = street ? "" : query.get("view") === "simple" || keep.get("view") === "simple" ? " " : query.get("view") === "3d" || keep.get("view") === "3d" ? "" : tooWeak();
   const at = query.get("at");
   const uncover = () => document.querySelector("#loading")!.classList.add("done");
 
-  let stopped = false;
   let last = performance.now();
   const tick = (now: number) => {
     if (engine) return;
@@ -146,7 +140,6 @@ async function start() {
     if (engine) {
       engine.stop();
       engine = null;
-      stopped = true;
       last = performance.now();
       requestAnimationFrame(tick);
     }
@@ -169,10 +162,7 @@ async function start() {
         flat: (dt) => map.update(dt, null, names),
         progress: (p) => ui.progress(p),
         settled: (q) => keep.set("quality", q),
-        tooSlow: (say) => {
-          keep.set("view", "simple");
-          toSimple(say);
-        },
+        tooSlow: toSimple,
       });
       engine = ready;
       Object.assign(act, ready.actions, { view: simple.view, lang: simple.lang });
@@ -211,12 +201,12 @@ async function start() {
 
   // Lines and trains first, so everyone has something to use within a moment.
   if (query.has("debug")) document.querySelector<HTMLElement>("#debug")!.hidden = false;
-  ui.simple(true, why.trim());
+  ui.simple(true, why);
   requestAnimationFrame(tick);
   if (street) {
     if (!testing) setTimeout(uncover, Math.max(0, PATIENCE - performance.now()));
     void loadStreet();
-  } else if (why) {
+  } else if (view !== "3d") {
     uncover();
     if (at && net.byId.has(at)) simple.flyToStation(at);
     if (testing || query.has("debug")) Object.assign(window, { __metro: { stats: { ready: true }, clock, tables, map, select: (p: Picked) => act.select(p), tap: (station: string) => ui.tap({ station }) } });

@@ -100,7 +100,7 @@ body:not(.simple, [data-tab="plan"], [data-tab="bus"]) #simple { visibility: hid
 .kinds { margin-top: 14px; font-size: 16px; }
 .depots { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 14px; } .depots :is(td, th) { padding: 5px 4px; border-top: 1px solid rgb(255 255 255 / 0.1); text-align: right; } .depots :is(td, th):first-child { text-align: left; } .depots small { color: #7fd6a0; }
 :lang(ta) #modes button { font-size: 12px; white-space: normal; }
-.set .across { grid-column: 1 / -1; }
+
 /* Only the planner uses the bus timetables, and small screens need the line. */
 /* The trip planner's flat map takes the place of the city and everything about it. */
 :is([data-tab="plan"], [data-tab="bus"]) :is(#scene, #labels) { visibility: hidden; }

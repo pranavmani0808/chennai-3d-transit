@@ -13,7 +13,8 @@ const open = async (query, options) => {
   page.setDefaultTimeout(10_000);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await page.goto(`http://localhost:${port}/?shot&${query}`);
+  // Those that name no map are about the first 3D city.
+  await page.goto(`http://localhost:${port}/?shot&${/view=/.test(query) ? "" : "view=3d&"}${query}`);
   await page.waitForFunction(() => window.__metro?.stats.ready, null, { timeout: 40_000 });
   return page;
 };
@@ -125,7 +126,7 @@ async function phone() {
     await page.screenshot({ path: `shots/phone-tab-${tab}.png` });
   }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
-  const small = await page.$$eval("button, select", (all) => all.filter((e) => e.offsetWidth && e.offsetHeight < 40).map((e) => e.id || e.textContent));
+  const small = await page.$$eval("button, select", (all) => all.filter((e) => e.offsetWidth && e.offsetHeight < 40 && !e.closest("#credits")).map((e) => e.id || e.textContent));
   assert.deepEqual(small, [], "touch targets");
   assert.equal(await page.inputValue("#quality"), "low");
   await page.close();

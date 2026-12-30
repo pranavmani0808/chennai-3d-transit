@@ -23,7 +23,8 @@ async function open(query, options, before, engine = browser) {
   page.on("pageerror", (e) => page.errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && page.errors.push(m.text()));
   await before?.(page);
-  await page.goto(`http://localhost:${port}/?shot&${query}`);
+  // Those that name no map are about the first 3D city.
+  await page.goto(`http://localhost:${port}/?shot&${/view=/.test(query) ? "" : "view=3d&"}${query}`);
   await page.waitForFunction(() => window.__metro?.stats.ready, null, { timeout: 40_000 });
   await page.waitForTimeout(500);
   return page;
@@ -1119,23 +1120,6 @@ groups.simple = async () => {
     assert.ok(now.k > was.k * 1.4 && now.x !== was.x);
     await page.close();
   });
-  await check("simple map: change to 3D and back from Filters", async () => {
-    const page = await open("t=12:00&q=lite&view=simple", PHONE);
-    await page.tap("#filters");
-    await page.evaluate(() => { document.querySelector("#rain").click(); document.querySelector("#names").click(); });
-    await page.tap('#view [data-view="3d"]');
-    await until(page, () => document.querySelector("#scene.ready") && !document.body.classList.contains("simple"), null, { timeout: 40_000 });
-    await page.waitForTimeout(2500);
-    assert.ok(await page.evaluate(() => window.__metro.env.rain > 0.9), "what was set on the simple map carries over");
-    assert.equal(await page.locator("#labels div:visible").count(), 0);
-    await shot(page, "simple-to-3d");
-    await page.tap('#view [data-view="simple"]');
-    await page.waitForTimeout(700);
-    assert.equal(await page.isVisible("#scene.ready"), false);
-    assert.ok(await page.isVisible("#simple"));
-    assert.deepEqual(page.errors, []);
-    await page.close();
-  });
   await check("no WebGL: the simple map opens and says why", async () => {
     const page = await PAGE_NO_GL();
     await page.waitForTimeout(800);
@@ -1154,7 +1138,7 @@ groups.simple = async () => {
     await page.close();
   });
 };
-const PAGE_NO_GL = () => open("t=12:00", PHONE, (page) => page.addInitScript(() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : real.call(this, kind, ...a); }; }));
+const PAGE_NO_GL = () => open("view=&t=12:00", PHONE, (page) => page.addInitScript(() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return /webgl/.test(kind) ? null : real.call(this, kind, ...a); }; }));
 
 groups.future = async () => {
   for (const [kind, base, view] of [["laptop", DESK, ""], ["phone", PHONE, ""], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, ""], ["small phone, simple map", { ...PHONE, viewport: { width: 320, height: 568 } }, "&view=simple"]]) {
@@ -1560,21 +1544,25 @@ groups.street = async () => {
     assert.ok(await page.evaluate(() => document.body.classList.contains("street")));
     await page.close();
   });
-  await check("street map: Filters changes to it and back, and the language changes its names", async () => {
-    const page = await open("t=13:00&view=simple", DESK);
-    await filters(page);
-    await page.click('[data-view="street"]');
+  await check("street map: the main link opens it, whatever was chosen before, and the language changes its names", async () => {
+    const plain = await browser.newPage(DESK);
+    await plain.addInitScript(() => localStorage.setItem("view", "simple"));
+    await plain.goto(`http://localhost:${port}/`);
+    await until(plain, () => document.querySelector("#scene.ready, .maplibregl-canvas") && document.body.classList.contains("street"), null, { timeout: 30_000 });
+    await plain.close();
+    const page = await open("view=&t=13:00", DESK);
     await until(page, () => window.__metro?.street, null, { timeout: 30_000 });
-    assert.equal(await page.getAttribute('[data-view="street"]', "aria-pressed"), "true");
     const names = () => page.evaluate(() => JSON.stringify(window.__metro.street.getLayoutProperty("cities", "text-field")));
     const english = await names();
     await page.click("#lang");
     assert.notEqual(await names(), english);
     await page.click("#lang");
-    await page.click('[data-mode="metro"]');
+    await page.click('[data-mode="rail"]');
     await filters(page);
-    await page.click('[data-view="simple"]');
-    await until(page, () => window.__metro?.map && !window.__metro.street, null, { timeout: 30_000 });
+    assert.equal(await page.locator("#view [data-view]").count(), 0);
+    assert.ok(await page.isVisible("#show-rail") && await page.isVisible("#traffic") && await page.isVisible("#live"));
+    await layout(page);
+    await shot(page, "street-filters");
     assert.deepEqual(page.errors, []);
     await page.close();
   });

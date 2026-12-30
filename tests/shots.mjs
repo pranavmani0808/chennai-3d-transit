@@ -28,7 +28,7 @@ try {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    await page.goto(`http://localhost:${port}/?shot&debug&${q}`);
+    await page.goto(`http://localhost:${port}/?shot&view=3d&debug&${q}`);
     await page.waitForFunction(() => window.__metro?.stats.ready, null, { timeout: 40_000 }).catch(() => errors.push("never became ready"));
     await page.waitForTimeout(1500);
     // Pick a train that is moving, above or below ground.

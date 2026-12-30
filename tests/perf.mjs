@@ -11,7 +11,7 @@ for (const [name, options, q, slowdown] of [
 ])
   for (const view of VIEWS) {
     const page = await browser.newPage(options);
-    await page.goto(`http://localhost:5990/?shot&q=${q}&${view}`);
+    await page.goto(`http://localhost:5990/?shot&view=3d&q=${q}&${view}`);
     await page.waitForFunction(() => window.__metro?.stats.ready, null, { timeout: 40_000 });
     if (slowdown > 1) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: slowdown });
     await page.waitForTimeout(1500);

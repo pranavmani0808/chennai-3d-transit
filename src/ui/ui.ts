@@ -739,7 +739,6 @@ export class Ui {
   simple(on: boolean, say: string, kind: MapKind = on ? "simple" : "3d"): void {
     document.body.classList.toggle("simple", on);
     document.body.classList.toggle("street", kind === "street");
-    press("[data-view]", (b) => b.dataset.view === kind);
     this.flat = on;
     this.notice = say;
     $("#chip-say").textContent = tr(say);
