@@ -5,13 +5,19 @@ import { LineTimetable } from "./sim/timetable.ts";
 import type { Quality } from "./render/env.ts";
 import { keep } from "./ui/keep.ts";
 import { setLang, tr, type Lang } from "./ui/lang.ts";
-import { SimpleMap } from "./ui/map.ts";
+import { loadLines, loadRoads } from "./ui/lines.ts";
+import { LocalPaths, SimpleMap } from "./ui/map.ts";
 import { keepWhole } from "./ui/page.ts";
 import { Ui, type Actions, type Picked } from "./ui/ui.ts";
 
 const BASE = `${import.meta.env.BASE_URL}data/`;
 const query = new URLSearchParams(location.search);
 const testing = query.has("shot");
+const street = (query.get("view") ?? keep.get("view")) === "street";
+/** The street map's code and the start of its tiles, fetched beside the metro's data and not after it. */
+const streetCode = street ? import("./street/street.ts") : null;
+streetCode?.catch(() => {});
+if (street) void import("./street/tiles.ts").catch(() => {});
 /** Show the simple map this long after opening, if the city is not ready (ms). */
 const PATIENCE = 2500;
 
@@ -73,6 +79,7 @@ async function start() {
     traffic: () => {},
     future: (show) => map.setFuture(show),
     labels: (on) => (names = on),
+    lines: (on) => map.setLines(on),
     quality: (q) => keep.set("quality", q),
     eye: () => ({ x: 0, z: 0, fx: 0, fz: 0 }),
     watching: () => map.train,
@@ -80,10 +87,16 @@ async function start() {
     room: () => {},
     boards: () => {},
     lift: (px) => (map.lift = px),
+    plan: (show, free) => map.setPlan(show, free),
     lang: (l) => keep.set("lang", l),
     view: (kind) => {
       keep.set("view", kind);
-      if (kind === "simple") toSimple("");
+      // The street map starts and ends with a fresh page, so that only one map holds the graphics card.
+      if (kind === "street" || street) {
+        const to = new URL(location.href);
+        to.searchParams.set("view", kind);
+        location.replace(to);
+      } else if (kind === "simple") toSimple("");
       // Once stopped, the 3D engine can't be started again in the same page.
       else if (stopped) location.reload();
       else void load3d();
@@ -94,8 +107,26 @@ async function start() {
   const ui = new Ui(net, tables, clock, act, quality);
   const map = new SimpleMap(net, tables, (hit) => ui.tap(hit));
   setLang(firstLang());
+  // The metro still works without them.
+  const lines = loadLines(BASE).catch((e) => void console.warn(e));
+  void lines.then((data) => {
+    if (!data) return;
+    map.local = ui.local = new LocalPaths(data);
+    document.querySelector<HTMLElement>("#key")!.classList.add("ready");
+  });
+  const getRoads = () => lines.then(() => loadRoads(BASE)).catch((e) => void console.warn(e));
+  // The street map brings its own roads and water, so the flat map's would only hold it up.
+  const roads = street ? null : getRoads();
+  let filled = false;
+  const fill = () => {
+    if (filled) return;
+    filled = true;
+    void (roads ?? getRoads()).then((data) => data && map.local?.addRoads(data));
+    void map.loadWater(BASE).catch(() => {});
+  };
   keepWhole(() => {});
-  const why = query.get("view") === "simple" || keep.get("view") === "simple" ? " " : query.get("view") === "3d" || keep.get("view") === "3d" ? "" : tooWeak();
+  const why = street ? "" : query.get("view") === "simple" || keep.get("view") === "simple" ? " " : query.get("view") === "3d" || keep.get("view") === "3d" ? "" : tooWeak();
+  const at = query.get("at");
   const uncover = () => document.querySelector("#loading")!.classList.add("done");
 
   let stopped = false;
@@ -120,6 +151,7 @@ async function start() {
       requestAnimationFrame(tick);
     }
     Object.assign(act, simple);
+    fill();
     ui.settle();
     ui.simple(true, say.trim());
     uncover();
@@ -132,6 +164,9 @@ async function start() {
       const ready = await start3d({
         net, tables, clock, ui, act, base: BASE, query, quality,
         picked: () => picked,
+        lines,
+        roads: roads ?? getRoads(),
+        flat: (dt) => map.update(dt, null, names),
         progress: (p) => ui.progress(p),
         settled: (q) => keep.set("quality", q),
         tooSlow: (say) => {
@@ -151,12 +186,37 @@ async function start() {
     ui.loading(false);
   };
 
+  const loadStreet = async () => {
+    ui.loading(true, "Loading the street map…");
+    try {
+      const { startStreet } = await streetCode!;
+      const ready = await startStreet({ net, tables, clock, ui, base: BASE, lite: quality === "low" || quality === "lite", testing, picked: () => picked, lines });
+      const { select } = ready.actions;
+      engine = ready;
+      Object.assign(act, ready.actions, { view: simple.view, lang: simple.lang, plan: (show: Parameters<Actions["plan"]>[0], free: Parameters<Actions["plan"]>[1]) => {
+        ready.buses(show?.bus ?? null, free);
+        ready.trip(show?.bus ? null : show, free);
+      }, select: (p: Picked) => select((picked = p)) });
+      ui.simple(true, "", "street");
+      ui.settle();
+      ready.run(picked, map.train);
+      if (at && net.byId.has(at)) act.flyToStation(at);
+    } catch (e) {
+      console.error(e);
+      toSimple("The street map could not load, so here is the simple map.");
+    }
+    uncover();
+    ui.loading(false);
+  };
+
   // Lines and trains first, so everyone has something to use within a moment.
   if (query.has("debug")) document.querySelector<HTMLElement>("#debug")!.hidden = false;
   ui.simple(true, why.trim());
   requestAnimationFrame(tick);
-  const at = query.get("at");
-  if (why) {
+  if (street) {
+    if (!testing) setTimeout(uncover, Math.max(0, PATIENCE - performance.now()));
+    void loadStreet();
+  } else if (why) {
     uncover();
     if (at && net.byId.has(at)) simple.flyToStation(at);
     if (testing || query.has("debug")) Object.assign(window, { __metro: { stats: { ready: true }, clock, tables, map, select: (p: Picked) => act.select(p), tap: (station: string) => ui.tap({ station }) } });
@@ -164,7 +224,7 @@ async function start() {
     if (!testing) setTimeout(uncover, Math.max(0, PATIENCE - performance.now()));
     void load3d();
   }
-  if (!why.trim()) void map.loadWater(BASE).catch(() => {});
+  if (!street) fill();
   if (!at && (!testing || query.has("ask"))) ui.askWhere();
 }
 

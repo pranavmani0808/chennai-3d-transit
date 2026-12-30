@@ -80,7 +80,8 @@ export class Track {
   private readonly routes: Line2[] = [];
   private readonly deck: MeshStandardMaterial;
 
-  constructor(net: Network) {
+  /** Everything at once, or with `paced` in pieces by `slowly`. */
+  constructor(net: Network, paced = false) {
     this.fastenings = new Fastenings(net, TRACK_CENTRES, GAUGE, (rail) => rail <= TUNNEL_MAX);
     const concrete = makeConcreteTexture();
     const bed = makeTrackBedTexture();
@@ -95,7 +96,20 @@ export class Track {
     };
     const band = new MeshBasicMaterial({ color: "#20242b", transparent: true, opacity: 0.86, depthTest: false, depthWrite: false });
     const edge = new MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false });
+    this.pieces = this.build(net, mats, band, edge);
+    if (!paced) for (const _ of this.pieces);
+  }
 
+  /** The same, with a rest after each piece, for a page that must keep moving meanwhile. */
+  static async slowly(net: Network, rest: () => Promise<void>): Promise<Track> {
+    const t = new Track(net, true);
+    for (const _ of t.pieces) await rest();
+    return t;
+  }
+
+  private readonly pieces: Generator<void>;
+
+  private *build(net: Network, mats: Record<"deck" | "bed" | "rail" | "steel" | "tunnel", MeshStandardMaterial> & { light: Material }, band: Material, edge: Material): Generator<void> {
     const piers = new Map<number, Matrix4[]>();
     const post = mast(TRACK_CENTRES / 2);
     const drop = hanger(TRACK_CENTRES / 2, 7.4);
@@ -169,6 +183,7 @@ export class Track {
             if (under) plinths.push(sweepProfile(alignment, a, b, 6, rectProfile((s * TRACK_CENTRES) / 2 - 0.04, (s * TRACK_CENTRES) / 2 + 0.04, CONTACT, CONTACT + 0.11), { ...height, ...uv, closed: true }));
           }
           add(mergeGeometries(plinths)!, under ? mats.tunnel : mats.deck, true);
+          yield;
         }
       }
       const supports: Support[] = [];
@@ -207,6 +222,7 @@ export class Track {
       supports.sort((a, b) => a.d - b.d);
       // In lengths, so those out of view are skipped.
       for (let i = 0; i < supports.length - 1; i += 40) this.wired.push(wireMesh(wires(line, supports.slice(i, i + 41), half), wire));
+      yield;
     }
     for (const l of this.wired) this.group.add(l);
     this.below.add(instances(hanger(half, 8), mats.steel, ceilings, false));

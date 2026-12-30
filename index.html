@@ -7,11 +7,13 @@
     <meta name="description" content="See where every Chennai Metro train is going, what a ticket costs and where to change lines, on a 3D map of the city." />
     <title>Chennai Metro 3D</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230c1118'/><path d='M6 22V10l10 9 10-9v12' fill='none' stroke='%23f2b705' stroke-width='4'/></svg>" />
+    <link rel="preload" href="./data/metro.json" as="fetch" crossorigin />
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body data-tab="none">
     <canvas id="simple" aria-label="Map of Chennai Metro with moving trains. Drag to move, pinch or scroll to zoom, tap a train or station for details."></canvas>
     <canvas id="scene" tabindex="0" aria-label="3D map of Chennai Metro. Drag to move, pinch or scroll to zoom, tap a train or station for details."></canvas>
+    <div id="street" data-label="Street map of Chennai with the metro, buses and local trains. Drag to move, pinch or scroll to zoom, tap a train or station for details."></div>
     <div id="labels" aria-hidden="true"></div>
 
     <section id="inside" aria-label="Inside the station" hidden>
@@ -44,21 +46,60 @@
 
     <section id="card" class="glass" aria-label="Train or station" hidden></section>
 
+    <ul id="key" class="glass" aria-label="Lines on the map"><li id="key-bus"><i></i>MTC buses</li><li id="key-rail"><i></i>Local trains</li></ul>
+
+    <section id="about" class="glass" aria-label="Station or stop" hidden>
+      <button type="button" id="about-pull" aria-label="Show more or less" aria-expanded="false" hidden></button>
+      <div><div id="about-say" aria-live="polite"></div>
+        <div id="about-acts" hidden><button type="button" class="primary" data-end="from">From here</button><button type="button" data-end="to">To here</button></div>
+        <div id="about-buses" class="coming" role="region" aria-label="On the way here" hidden></div></div>
+      <button type="button" id="about-close" aria-label="Close">&#10005;</button>
+    </section>
+    <section id="ride" class="glass" aria-label="Train being followed" hidden>
+      <div id="ride-say"></div>
+      <div class="acts"><button type="button" class="primary" id="ride-again" hidden>Follow again</button><button type="button" id="ride-more" hidden>All stops</button><button type="button" id="ride-next">Another train</button></div>
+    </section>
+    <p id="you-at" class="glass" role="status" hidden></p>
+    <nav id="modes" aria-label="Look closely at">
+      <button type="button" data-mode="metro" aria-pressed="false">Metro</button><button type="button" data-mode="bus" aria-pressed="false">MTC Bus</button><button type="button" data-mode="rail" aria-pressed="false">Local Train</button><button type="button" data-mode="city" hidden>Top view</button>
+    </nav>
+
+    <div id="ask" role="group" aria-label="Your trip">
+      <button type="button" id="go-from"><small>From</small><b></b></button><button type="button" id="go-to"><small>To</small><b></b></button>
+    </div>
+
     <div id="open">
-      <button type="button" class="primary" data-tab="ticket" id="fare-open">Ticket fare</button>
-      <button type="button" data-tab="next" id="next-open">Next trains</button>
-      <button type="button" data-tab="track" id="track-open">Track a train</button>
-      <button type="button" data-tab="future" id="future-open">Future metro</button>
-      <button type="button" data-control id="control-open">Control room</button>
+      <button type="button" class="primary" data-tab="plan" id="plan-open">Plan a trip</button>
+      <button type="button" data-tab="bus" data-in="none" id="bus-open">MTC buses</button>
+      <button type="button" data-tab="ticket" data-in="metro" id="fare-open">Ticket fare</button>
+      <button type="button" data-tab="next" data-in="metro" id="next-open">Next trains</button>
+      <button type="button" data-tab="track" data-in="metro" id="track-open">Track a train</button>
+      <button type="button" data-tab="future" data-in="none" id="future-open">Future metro</button>
+      <button type="button" data-control data-in="none" id="control-open">Control room</button>
+      <button type="button" data-tab="bus" data-part="find" data-in="bus">Find a bus</button>
+      <button type="button" data-tab="bus" data-part="track" data-in="bus">Track a bus</button>
+      <button type="button" data-tab="bus" data-part="fare" data-in="bus">Bus fare</button>
+      <button type="button" data-tab="bus" data-part="types" data-in="bus">Bus types</button>
+      <button type="button" data-tab="bus" data-part="depots" data-in="none">Depots</button>
+      <button type="button" data-tab="rail" data-part="next" data-in="rail">Next trains</button>
+      <button type="button" data-tab="rail" data-part="track" data-in="rail">Track a train</button>
       <button type="button" data-tab="view" id="filters">Filters</button>
     </div>
 
+    <section id="plan" class="glass panel" aria-labelledby="plan-h">
+      <header><h2 id="plan-h">Plan a trip</h2><button type="button" class="close" id="plan-close" aria-label="Close">✕</button></header>
+      <div id="door"></div>
+    </section>
+
+    <section id="bus" class="glass panel" aria-labelledby="bus-h">
+      <button type="button" id="bus-pull" aria-label="Show more or less" aria-expanded="false"></button>
+      <button type="button" id="bus-back" hidden>Back to your trip</button>
+      <header><h2 id="bus-h">MTC buses</h2><button type="button" class="close" id="bus-close" aria-label="Close">✕</button></header>
+      <div id="bus-box"></div>
+    </section>
+
     <section id="ticket" class="glass panel" aria-labelledby="ticket-h">
       <header><h2 id="ticket-h">Ticket fare</h2><button type="button" class="close" id="ticket-close" aria-label="Close">✕</button></header>
-      <div class="set two" id="way" role="group" aria-label="Kind of trip">
-        <button type="button" data-way="station" aria-pressed="true">Between stations</button><button type="button" data-way="door" aria-pressed="false">Door to door</button>
-      </div>
-      <div id="door"></div>
       <form id="trip">
         <p id="known" hidden>From <b></b> <button type="button" id="change-from">Change</button></p>
         <label id="ask-from">Where are you starting from? <select id="from"></select></label>
@@ -81,6 +122,11 @@
       <header><h2 id="track-h">Track a train</h2><button type="button" class="close" id="track-close" aria-label="Close">✕</button></header>
       <label>Which way? <select id="track-way"></select></label>
       <div id="track-list"></div>
+    </section>
+
+    <section id="rail" class="glass panel" aria-labelledby="rail-h">
+      <header><h2 id="rail-h">Local trains</h2><button type="button" class="close" id="rail-close" aria-label="Close">✕</button></header>
+      <div id="rail-box"></div>
     </section>
 
     <section id="future" class="glass panel" aria-labelledby="future-h">
@@ -109,11 +155,15 @@
       </div>
       <h3>Map</h3>
       <div class="set two" role="group" aria-label="Map">
-        <button type="button" data-view="3d">3D city</button><button type="button" data-view="simple">Simple map</button>
+        <button type="button" data-view="3d">3D city</button><button type="button" data-view="simple">Simple map</button><button type="button" data-view="street" class="across">Street map (new)</button>
       </div>
+      <div class="set two" role="group" aria-label="Lines to show">
+        <button type="button" id="show-bus" aria-pressed="true">MTC buses</button><button type="button" id="show-rail" aria-pressed="true">Local trains</button><button type="button" id="traffic" aria-pressed="true">Traffic</button>
+      </div>
+      <p id="traffic-say" class="note">Cars, signal timing and flyover heights are estimates, not live.</p>
       <button type="button" data-control class="tight">Control room</button>
-      <h3>Voice</h3>
-      <div class="set one" role="group" aria-label="Voice">
+      <h3 class="voice">Voice</h3>
+      <div class="set one voice" role="group" aria-label="Voice">
         <button type="button" id="voice" aria-pressed="false">Speak the next station</button>
       </div>
       <p id="voice-say" class="note" role="status"></p>
@@ -123,7 +173,7 @@
       </div>
       <h3 class="deep">Show</h3>
       <div class="set deep" role="group" aria-label="Show">
-        <button type="button" id="rain" aria-pressed="false">Rain</button><button type="button" id="traffic" aria-pressed="true">Traffic</button><button type="button" id="names" aria-pressed="true">Labels</button><button type="button" id="speed" aria-pressed="false">Frame rate</button>
+        <button type="button" id="rain" aria-pressed="false">Rain</button><button type="button" id="names" aria-pressed="true">Labels</button><button type="button" id="speed" aria-pressed="false">Frame rate</button>
         <label class="inline">Quality <select id="quality"><option value="lite">Lowest</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
       </div>
     </section>
@@ -142,14 +192,28 @@
     </dialog>
 
     <nav id="tabs" class="glass" aria-label="Panels">
-      <button type="button" data-tab="ticket">Ticket fare</button><button type="button" data-tab="next">Next trains</button><button type="button" data-tab="track">Track train</button><button type="button" data-tab="map">Live map</button><button type="button" data-tab="future">Future metro</button>
+      <button type="button" data-tab="plan">Plan a trip</button><button type="button" data-tab="bus">MTC buses</button><button type="button" data-tab="ticket">Ticket fare</button><button type="button" data-tab="next">Next trains</button><button type="button" data-tab="track">Track train</button><button type="button" data-tab="map">Live map</button><button type="button" data-tab="future">Future metro</button>
     </nav>
 
+    <dialog id="about-us" aria-labelledby="about-us-h">
+      <header><h2 id="about-us-h">About us</h2><button type="button" class="close" id="about-us-close" aria-label="Close">✕</button></header>
+      <p>This is an independent project. It is not an official Chennai Metro, MTC or railway site.</p>
+      <p>Train places are timetable estimates, not live. Cars, signal timing and flyover heights are estimates too.</p>
+      <h3>Credits</h3>
+      <ul>
+        <li><span>Map and roads</span> <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> (ODbL)</li>
+        <li><span>Buildings</span> <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> (ODbL)</li>
+        <li><span>Map tiles</span> <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a></li>
+        <li><span>Buses</span> <a href="https://maps.reclaim.city" target="_blank" rel="noopener">Reclaim Chennai</a></li>
+        <li><span>Suburban trains</span> <a href="https://github.com/ungalsoththu/ChennaiGTFS" target="_blank" rel="noopener">ChennaiGTFS</a></li>
+        <li><span>Train and station models</span> <a href="https://github.com/madesh-ops/chennai-metro-3d" target="_blank" rel="noopener">Chennai Metro 3D</a> (MIT)</li>
+      </ul>
+    </dialog>
+
     <footer id="credits">
-      Independent project, not an official Chennai Metro site · Timetable estimates, not live tracking ·
-      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>,
-      <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> (ODbL) ·
-      <a href="https://github.com/madesh-ops/chennai-metro-3d" target="_blank" rel="noopener">train and station models: Chennai Metro 3D</a> (MIT)
+      <span class="more">Trains: timetable estimates, not live ·</span>
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> ·
+      <button type="button" id="about-us-open">About us</button>
     </footer>
     <pre id="debug" hidden></pre>
     <div id="loading"><p>Building Chennai…</p><div><i></i></div></div>

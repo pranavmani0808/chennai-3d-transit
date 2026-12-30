@@ -6,7 +6,7 @@ import { TAMIL } from "../src/ui/tamil.ts";
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const HAS_TAMIL = /[\u0B80-\u0BFF]/;
 /** The same in both languages, or a name. */
-const SAME = /^[^A-Za-z]*$|^\d+(\.\d+)?x$|^(Overture Maps|\(ODbL\) ·|\(MIT\)|© OpenStreetMap|✕)$/;
+const SAME = /^[^A-Za-z]*$|^\d+(\.\d+)?x$|^(Overture Maps|\(ODbL\)|Protomaps|Reclaim Chennai|ChennaiGTFS|\(MIT\)|© OpenStreetMap|✕)$/;
 
 test("everything the app says has Tamil", () => {
   const code = readdirSync(new URL("../src/ui", import.meta.url)).filter((f) => f !== "tamil.ts").map((f) => read(`src/ui/${f}`)).concat(read("src/main.ts"), read("src/scene.ts")).join("\n");

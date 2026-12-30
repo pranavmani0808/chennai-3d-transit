@@ -17,6 +17,8 @@
     "data": ".venv/bin/python pipeline/build_all.py && node pipeline/place_entrances.mjs"
   },
   "dependencies": {
+    "maplibre-gl": "^6.23.1",
+    "pmtiles": "^4.5.0",
     "three": "^0.186.1"
   },
   "devDependencies": {

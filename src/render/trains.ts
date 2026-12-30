@@ -64,6 +64,9 @@ export function coach(kind: CarKind, g = buildCar(kind)): BufferGeometry {
   return forBake(mergeGeometries([painted(g.body), ...(g.nose ? [painted(g.nose)] : []), painted(g.dark, PART_COLOUR.dark), painted(g.under, PART_COLOUR.under), ...wheels, ...(kind === "TC" ? [pantograph()] : []), ...inside])!, 3);
 }
 
+/** Coaches that are ready: their parts, and the solid ones as one. */
+type Made = Partial<Record<CarKind, [CarGeometry, BufferGeometry]>>;
+
 export class Trains {
   readonly group = new Group();
   readonly views: Body[];
@@ -86,7 +89,19 @@ export class Trains {
   private readonly front = { x: 0, z: 0 };
   private readonly rear = { x: 0, z: 0 };
 
-  constructor(tables: LineTimetable[], baked: Baked) {
+  /** The same, with a rest between the coaches, for a page that must keep moving meanwhile. */
+  static async slowly(tables: LineTimetable[], baked: Baked, rest: () => Promise<void>): Promise<Trains> {
+    const made: Made = {};
+    for (const kind of ["DMC", "TC"] as const) {
+      const car = buildCar(kind);
+      await rest();
+      made[kind] = [car, coach(kind, car)];
+      await rest();
+    }
+    return new Trains(tables, baked, made);
+  }
+
+  constructor(tables: LineTimetable[], baked: Baked, made: Made = {}) {
     this.views = tables.flatMap((t) => t.trains).map((state) => ({
       state, centre: new Vector3(), cab: new Vector3(), cabTurn: new Quaternion(), rail: 0, yawWas: NaN,
       roll: new Spring(), pitch: new Spring(38, 5.5, 0.02), cars: Array.from({ length: CARS }, () => new Matrix4()),
@@ -106,8 +121,8 @@ export class Trains {
     const stripe = new MeshStandardMaterial({ roughness: 0.4 });
     const leaf = new MeshStandardMaterial({ vertexColors: true, metalness: 0.3, roughness: 0.32 });
     for (const kind of ["DMC", "TC"] as const) {
-      const g = buildCar(kind);
-      this.solid.push(mesh(baked.shade(`${kind}.coach`, coach(kind, g)), this.bodyMat, max, true));
+      const [g, body] = made[kind] ?? [buildCar(kind)];
+      this.solid.push(mesh(baked.shade(`${kind}.coach`, body ?? coach(kind, g)), this.bodyMat, max, true));
       // From afar: the painted shell with closed sides instead of see-through windows.
       const sides = painted(new BoxGeometry(TRAIN.carLength - 2.4, 1.1, TRAIN.width - 0.06).translate(kind === "DMC" ? -0.8 : 0, 2.3, 0), "#1b2530");
       const plain = painted(new BoxGeometry(TRAIN.carLength - 1.4, 2.7, TRAIN.width).translate(kind === "DMC" ? -0.7 : 0, 2.45, 0), "#aab0b6");

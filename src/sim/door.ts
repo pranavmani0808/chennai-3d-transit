@@ -1,8 +1,3 @@
-import { planTrip } from "./fares.ts";
-import type { Network, Station } from "./network.ts";
-import type { LineTimetable } from "./timetable.ts";
-import { tripsBetween, type Ride } from "./trips.ts";
-
 export interface Place {
   name: string;
   nameTa: string | null;
@@ -19,15 +14,11 @@ export type PlaceRow = [name: string, ta: string, near: string, x: number, z: nu
 
 /** Streets are longer than a straight line by about this much. */
 const BEND = 1.3;
-/** Metres a second: on foot, and in an auto or bus through traffic. */
+/** Metres a second: on foot, and in an auto through traffic. */
 const WALK = 1.25;
 const RIDE = 5;
 /** Farther than this is not a walk (m, by street). */
 export const FAR_WALK = 2000;
-/** From the station's door to its platform, or back (s). */
-const INSIDE = 120;
-/** Stations to try at each end. */
-const TRY = 4;
 
 /** Getting to or from a station by street. */
 export interface Hop {
@@ -35,18 +26,6 @@ export interface Hop {
   seconds: number;
   walk: boolean;
 }
-export interface DoorTrip {
-  from: Station;
-  to: Station;
-  start: Hop;
-  end: Hop;
-  rides: Ride[];
-  fare: number;
-  /** Clock times (s after midnight, past 86400 after the next one). */
-  leave: number;
-  arrive: number;
-}
-export type Answer = { direct: Hop; trip: DoorTrip | null };
 
 type Point = { x: number; z: number };
 
@@ -54,31 +33,6 @@ export function hop(a: Point, b: Point): Hop {
   const metres = Math.hypot(a.x - b.x, a.z - b.z) * BEND;
   const walk = metres <= FAR_WALK;
   return { metres, seconds: metres / (walk ? WALK : RIDE), walk };
-}
-
-/** The quickest way between two places leaving at `time`: by metro if that helps, and what going straight there takes. */
-export function doorToDoor(net: Network, tables: LineTimetable[], a: Point, b: Point, time: number): Answer {
-  const direct = hop(a, b);
-  const open = [...net.byId.values()].map((all) => all.find((s) => s.stop)).filter((s): s is Station => !!s);
-  const nearest = (p: Point) => [...open].sort((s, t) => Math.hypot(s.x - p.x, s.z - p.z) - Math.hypot(t.x - p.x, t.z - p.z)).slice(0, TRY);
-  let best: DoorTrip | null = null;
-  let least = Infinity;
-  for (const from of nearest(a))
-    for (const to of nearest(b)) {
-      if (from.id === to.id) continue;
-      const [start, end] = [hop(a, from), hop(to, b)];
-      const [rides] = tripsBetween(net, tables, from.id, to.id, time + start.seconds + INSIDE, 1);
-      if (!rides) continue;
-      const arrive = rides[rides.length - 1].arrive + INSIDE + end.seconds;
-      // Prefer less walking and fewer paid autos when the times are close.
-      const effort = [start, end].reduce((n, h) => n + (h.walk ? 0.4 * h.seconds : 600 + h.seconds), arrive);
-      if (effort >= least) continue;
-      least = effort;
-      best = { from, to, start, end, rides, fare: planTrip(net, from.id, to.id)!.fare, leave: rides[0].leave - INSIDE - start.seconds, arrive };
-    }
-  // Not worth it when walking is as quick, or when the streets to and from the metro are most of the way.
-  if (best && ((direct.walk && time + direct.seconds <= best.arrive) || best.start.metres + best.end.metres > direct.metres)) best = null;
-  return { direct, trip: best };
 }
 
 /** Spellings of Tamil names in English letters vary, so compare them loosely. */

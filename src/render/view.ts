@@ -72,10 +72,10 @@ export class View {
     this.fly(new Vector3(x, y, z), distance, tilt, turn);
   }
 
-  /** Room to look over the Phase 2 lines as well, which reach much farther south. */
+  /** Room to look over the local trains or Phase 2 as well, which reach much farther. */
   widen(stations: { x: number; z: number }[]): void {
     for (const s of stations) this.edge.expandByPoint(this.step.set(s.x, 0, s.z));
-    this.far = 2.4;
+    this.far = 1.8;
     this.resize(this.camera.aspect);
   }
   private far = 1;
@@ -89,7 +89,7 @@ export class View {
   /** The whole network, clear of the panels on wide screens. */
   wholeCity(): void {
     const tall = this.camera.aspect < 0.9;
-    this.flyTo(tall ? -900 : -7600, 0, tall ? 400 : 3200, tall ? 56_000 : 26_500, tall ? 0.5 : 0.86, tall ? 0 : -0.35);
+    this.flyTo(tall ? -900 : -7600, 0, tall ? 400 : 3200, tall ? 68_000 : 40_000, tall ? 0.42 : 0.7, tall ? 0 : -0.35);
   }
 
   /** Go straight to the end of the current flight. */
@@ -142,7 +142,7 @@ export class View {
   resize(aspect: number): void {
     this.camera.aspect = aspect;
     // A little past the whole network, and no higher.
-    this.controls.maxDistance = (aspect < 0.9 ? 60_000 : 32_000) * this.far;
+    this.controls.maxDistance = (aspect < 0.9 ? 72_000 : 46_000) * this.far;
     // Phones held upright see a wider slice.
     this.camera.fov = aspect < 0.8 ? 58 : 45;
     // Sets the projection too.

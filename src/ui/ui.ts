@@ -1,23 +1,28 @@
 import { isFuture, loadFuture, stationsOf, type FutureShow } from "../sim/future.ts";
 import type { Network, Station } from "../sim/network.ts";
-import type { SimClock } from "../sim/clock.ts";
+import { chennaiDay, type SimClock } from "../sim/clock.ts";
 import { toXZ } from "../sim/geo.ts";
 import { platformOf, terminus } from "../sim/platforms.ts";
 import { planTrip, type Trip } from "../sim/fares.ts";
 import { SERVICE_END, SERVICE_START, type LineTimetable, type TrainState } from "../sim/timetable.ts";
 import { tripsBetween, type Ride } from "../sim/trips.ts";
 import { Inside, type Room } from "./inside.ts";
+import type { Buses } from "./bus.ts";
 import type { ControlRoom } from "./control.ts";
-import type { DoorToDoor } from "./door.ts";
+import type { Planner, StopAt } from "./door.ts";
 import type { Quality } from "../render/env.ts";
 import { current, nameIn, nameOf, onLang, say, setLang, tr, type Lang } from "./lang.ts";
-import { drawNetwork } from "./map.ts";
+import type { LinesOn } from "./lines.ts";
+import { drawNetwork, type Hit, type LocalPaths, type PlanShow } from "./map.ts";
 import { boxOf, height, spot, width } from "./page.ts";
 import { keep } from "./keep.ts";
 import { LastTrain } from "./last.ts";
 import type { Lifts } from "./lifts.ts";
 import { voice } from "./voice.ts";
 
+export type MapKind = "3d" | "street" | "simple";
+/** Panels that use the flat map in place of the city. */
+const FLAT = ["plan", "bus"];
 /** Farther than this from every station (km), someone is not in Chennai. */
 const FAR = 30;
 
@@ -36,6 +41,8 @@ export interface Actions {
   rain(on: boolean): void;
   traffic(on: boolean): void;
   labels(on: boolean): void;
+  /** Show the bus roads and local train tracks. */
+  lines(on: LinesOn): void;
   quality(q: Quality): void;
   /** Camera position and focus, for the map. */
   eye(): { x: number; z: number; fx: number; fz: number };
@@ -50,25 +57,27 @@ export interface Actions {
   lift(px: number): void;
   /** Show the Phase 2 lines as they would be on a date, or hide them. */
   future(show: FutureShow | null): void;
+  /** Show the trip planner's map in the part of the screen its panel leaves free, or put the usual map back. */
+  plan(show: PlanShow | null, free?: Room): void;
   /** Remember the language chosen. */
   lang(l: Lang): void;
-  /** Change between the 3D city and the simple map. */
-  view(kind: "3d" | "simple"): void;
+  /** Change between the 3D city, the street map and the simple map. */
+  view(kind: MapKind): void;
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const h = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-const minutes = (s: number) => (s < 45 ? h(tr("less than 1 min")) : tr("{n} min", { n: Math.round(s / 60) }));
+export const minutes = (s: number) => (s < 45 ? h(tr("less than 1 min")) : tr("{n} min", { n: Math.round(s / 60) }));
 /** Trains this many seconds apart belong to different days. */
 const OVERNIGHT = 7200;
 /** Within this distance someone is at the station, not just near it (km). */
 const AT = 0.3;
-const clockAt = (s: number) => {
+export const clockAt = (s: number) => {
   const m = Math.floor(s / 60) % 1440;
   return `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, "0")} ${m < 720 ? "AM" : "PM"}`;
 };
 /** Change a box to new HTML in place, so scrolling, focus, open lists and a tap in progress all survive. */
-const morph = (box: Element, html: string) => {
+export const morph = (box: Element, html: string) => {
   if ((box as HTMLElement).dataset.html === html) return;
   (box as HTMLElement).dataset.html = html;
   const next = document.createElement("div");
@@ -98,7 +107,7 @@ const sync = (was: Element, now: Element) => {
 const nm = (s: Station) => h(nameOf(s));
 const brief = (s: Station) => h(short(nameOf(s)));
 const ln = (l: { name: string }) => tr(l.name);
-const short = (name: string) => name.replace(/^Chennai International /, "").replace(/ Metro$/, "").replace(/^சென்னை (?=விமான)/, "");
+export const short = (name: string) => name.replace(/^Chennai International /, "").replace(/ Metro$/, "").replace(/^சென்னை (?=விமான)/, "");
 
 const press = (sel: string, on: (b: HTMLElement) => boolean) => document.querySelectorAll<HTMLElement>(sel).forEach((b) => b.setAttribute("aria-pressed", String(on(b))));
 
@@ -139,13 +148,22 @@ export class Ui {
       }
     // The credits wrap on narrow screens, so the tabs sit on their real height.
     const foot = $("#credits");
+    const about = $<HTMLDialogElement>("#about-us");
+    $("#about-us-open").onclick = () => about.showModal();
+    $("#about-us-close").onclick = () => about.close();
+    // A tap beside it closes it too.
+    about.onclick = (e) => e.target === about && about.close();
+    this.wirePull();
     new ResizeObserver(() => document.documentElement.style.setProperty("--foot", `${foot.offsetHeight}px`)).observe(foot);
     this.last = new LastTrain(net, tables, clockAt, (from, to) => {
       $<HTMLSelectElement>("#to").value = to;
       this.openTicket({ from, to });
     });
     this.wireTicket();
-    document.querySelectorAll<HTMLElement>("[data-way]").forEach((b) => (b.onclick = () => void this.setWay(b.dataset.way as "station" | "door")));
+    $("#go-from").onclick = () => void this.openPlan("from");
+    $("#go-to").onclick = () => void this.openPlan("to");
+    $("#plan-close").onclick = $("#bus-close").onclick = () => this.openTab("none");
+    $("#bus-back").onclick = () => void this.openPlan(undefined, undefined, this.tripBack?.only);
     this.wireNext();
     this.wireControls(quality);
     this.wireMap();
@@ -240,6 +258,7 @@ export class Ui {
     if (this.trip && !$("#fare").hidden) this.showFare(this.trip.from, this.trip.to);
     if (this.start) $("#known b").textContent = nameOf(this.net.byId.get(this.start)![0]);
     void this.door?.then((d) => d.build());
+    void this.buses?.then((b) => b.build());
     if (this.future) this.fillFuture();
     $("#future-at").hidden = true;
     $("#trip-say").textContent = $("#where-say").textContent = "";
@@ -333,7 +352,7 @@ export class Ui {
     const groups = this.tables.flatMap((t) => ([1, -1] as const).filter((dir) => !way || way === `${t.line.id}${dir}`).map((dir) => {
       const end = terminus(t.line.stations[0], dir);
       const list = t.trains.filter((x) => x.running && x.to === end).sort((a, b) => a.endIn - b.endIn);
-      return list.length ? `<section data-key="${t.line.id}${dir}"><p class="way"><i class="dot" style="--c:${t.line.colour}"></i>${tr("{line} to <b>{end}</b>", { line: ln(t.line), end: brief(end) })}</p>${list.map((x) => `<button type="button" data-key="${x.id}" data-train="${x.id}" aria-pressed="${this.act.watching() === x}"><b>${x.phase === "moving" ? tr("Next stop {s}", { s: nm(x.next) }) : tr("At {s}", { s: nm(x.last) })}</b><span>${x.phase === "turning" ? tr("Turning round") : x.next === x.last ? tr("Trip ends here") : `${x.phase === "moving" ? "" : `${tr("Next stop {s}", { s: nm(x.next) })}, `}${minutes(x.nextIn)}`}</span></button>`).join("")}</section>` : "";
+      return list.length ? `<section data-key="${t.line.id}${dir}"><p class="way"><i class="dot" style="--c:${t.line.colour}"></i>${tr("{line} to <b>{end}</b>", { line: ln(t.line), end: brief(end) })}</p>${list.map((x) => `<button type="button" data-key="${x.id}" data-train="${x.id}" aria-pressed="${this.act.watching() === x}"><b>${x.phase === "moving" ? tr("Next stop {s}", { s: nm(x.next) }) : tr("At {s}", { s: nm(x.last) })}</b><span>${x.phase === "turning" ? tr("Turning round") : x.next === x.last ? tr("Trip ends here") : `${x.phase === "moving" ? "" : `${tr("Next stop {s}", { s: nm(x.next) })}, `}${minutes(x.nextIn)}`}</span>${x.since < 0 ? "" : `<span>${tr("Started from {s} at {t}", { s: brief(x.from), t: clockAt(this.clock.time + 86400 - x.since) })}</span>`}</button>`).join("")}</section>` : "";
     }));
     return groups.join("") || `<p>${tr("No trains now. Blue and Green run from about 5 AM to 11 PM, Yellow from 7 AM to 9 PM.")}</p>`;
   }
@@ -387,7 +406,6 @@ export class Ui {
 
   /** The questions, before the ticket. */
   private askTrip(): void {
-    void this.setWay("station");
     const from = $<HTMLSelectElement>("#from");
     from.value = this.start ?? "";
     $("#trip-say").textContent = "";
@@ -470,34 +488,113 @@ export class Ui {
   }
 
   private readonly last: LastTrain;
-  private door: Promise<DoorToDoor> | null = null;
+  private door: Promise<Planner> | null = null;
+  private planner: Planner | null = null;
 
-  /** Between stations, or from any place to any other. The places load the first time they are wanted. */
-  private async setWay(way: "station" | "door"): Promise<void> {
-    $("#ticket").dataset.way = way;
-    press("[data-way]", (b) => b.dataset.way === way);
-    if (way === "station" || this.door) return;
+  /** The start and end of a trip, above the options. Pressing one opens the planner at it. */
+  private showAsk(): void {
+    const [from, to] = this.planner?.ends ?? [this.here ? this.net.byId.get(this.here)![0] : null, null];
+    for (const [id, s, ask] of [["#go-from b", from, tr("From where?")], ["#go-to b", to, tr("To where?")]] as const) if ($(id).textContent !== (s ? nameOf(s) : ask)) $(id).textContent = s ? nameOf(s) : ask;
+  }
+
+  private buses: Promise<Buses> | null = null;
+
+  /** On a phone the bus panel is short, and pulls up by its handle or header. */
+  private wirePull(): void {
+    const [panel, pull] = [$("#bus"), $("#bus-pull")];
+    let from: number | null = null;
+    const grip = [pull, panel.querySelector("header")!];
+    for (const e of grip) {
+      e.addEventListener("pointerdown", (p) => (from = (p as PointerEvent).clientY));
+      e.addEventListener("pointermove", (p) => {
+        const by = from === null ? 0 : (p as PointerEvent).clientY - from;
+        if (Math.abs(by) < 24) return;
+        from = null;
+        this.pullBus(by < 0);
+      });
+    }
+    addEventListener("pointerup", () => setTimeout(() => (from = null)));
+    // Not after a drag, which has already moved it.
+    pull.onclick = (e) => (from !== null || !e.detail) && this.pullBus(!panel.classList.contains("tall"));
+    // The keyboard takes the lower half, and what is typed for shows above it.
+    panel.addEventListener("focusin", (e) => (e.target as HTMLElement).matches("input") && this.pullBus(true));
+  }
+
+  private pullBus(up: boolean): void {
+    $("#bus").classList.toggle("tall", up);
+    $("#bus-pull").setAttribute("aria-expanded", String(up));
+  }
+
+  /** MTC's bus routes and live buses. */
+  private async openBuses(part = this.onStreet ? "find" : ""): Promise<void> {
+    this.goInside(null);
+    this.openTab("bus", part);
+    this.pullBus(false);
+    const box = $("#bus-box");
+    const open = () => document.body.dataset.tab === "bus";
+    if (!this.buses) {
+      box.textContent = tr("Loading…");
+      this.buses = import("./bus.ts").then(({ Buses }) => Buses.load(`${import.meta.env.BASE_URL}data/`, box, this.net, this.tables, {
+        now: () => this.clock.time,
+        live: () => this.clock.live,
+        day: () => chennaiDay(),
+        clockAt,
+        open,
+        part: (p) => this.openTab("bus", p),
+        draw: (show, fit) => open() && this.act.plan(show, fit ? this.planRoom() : undefined),
+      }));
+    }
+    try {
+      (await this.buses).show(document.body.dataset.part);
+    } catch (e) {
+      console.error(e);
+      this.buses = null;
+      box.textContent = tr("The bus routes could not load. Check your connection, then open this again.");
+    }
+  }
+
+  /** Where to go back to once the bus is no longer tracked: the trip it was chosen for, by one way of travelling or all. */
+  private tripBack: { only: 0 | 1 | 2 | null } | null = null;
+
+  /** Track a bus from a list of those on their way. */
+  async trackBus(name: string, id: string | null): Promise<void> {
+    const trip = document.body.dataset.tab === "plan" ? { only: this.planner?.way ?? null } : null;
+    await this.openBuses(this.onStreet ? "track" : "");
+    this.tripBack = trip;
+    $("#bus-back").hidden = !trip;
+    (await this.buses)?.follow(name, id);
+  }
+
+  /** The trip planner. Its places and timetables load the first time it is opened. */
+  async openPlan(end?: "from" | "to", stop?: StopAt, only?: 0 | 1 | 2 | null): Promise<void> {
+    this.goInside(null);
+    this.openTab("plan");
     const box = $("#door");
-    box.textContent = tr("Loading…");
-    this.door = import("./door.ts").then(({ DoorToDoor }) => DoorToDoor.load(`${import.meta.env.BASE_URL}data/`, box, this.net, this.tables, {
-      now: () => this.clock.time,
-      clockAt,
-      far: FAR,
-      here: this.here,
-      last: (from, to, reach) => this.last.html(from, to, reach),
-      ticket: (from, to) => {
-        this.start = from;
-        $<HTMLSelectElement>("#from").value = from;
-        $<HTMLSelectElement>("#to").value = to;
-        void this.setWay("station");
-        this.showFare(from, to);
-      },
-    }));
-    await this.door.catch((e) => {
+    if (!this.door) {
+      box.textContent = tr("Loading…");
+      this.door = import("./door.ts").then(({ Planner }) => Planner.load(`${import.meta.env.BASE_URL}data/`, box, this.net, this.tables, {
+        now: () => this.clock.time,
+        day: () => chennaiDay(),
+        clockAt,
+        far: FAR,
+        here: this.here,
+        last: (from, to, reach) => this.last.html(from, to, reach),
+        ticket: (from, to) => this.openTicket({ from, to }),
+        live: () => this.clock.live,
+        track: (name, id) => void this.trackBus(name, id),
+        draw: (show) => document.body.dataset.tab === "plan" && this.act.plan(show, this.planRoom()),
+      }));
+    }
+    try {
+      this.planner = await this.door;
+      const ride = document.body.dataset.ride;
+      this.planner.open(only !== undefined ? only : !this.onStreet ? null : ride === "bus" ? 0 : ride === "rail" ? 1 : 2, stop ? undefined : end);
+      if (stop) this.planner.pick(stop, end);
+    } catch (e) {
       console.error(e);
       this.door = null;
-      box.textContent = tr("The places could not load. Check your connection, then open this again.");
-    });
+      box.textContent = tr("The trip planner could not load. Check your connection, then open this again.");
+    }
   }
 
   private showFare(from: string, to: string) {
@@ -611,6 +708,7 @@ export class Ui {
     toggle("#rain", (on) => this.act.rain(on));
     toggle("#traffic", (on) => this.act.traffic(on));
     toggle("#names", (on) => this.act.labels(on));
+    for (const id of ["#show-bus", "#show-rail"]) toggle(id, () => this.showLines());
     toggle("#voice", (on) => {
       voice.on = on;
       if (!on) voice.stop();
@@ -618,24 +716,30 @@ export class Ui {
       this.voiceNote();
     });
     toggle("#speed", (on) => ($("#debug").hidden = !on));
-    document.querySelectorAll<HTMLElement>("[data-view]").forEach((b) => (b.onclick = () => this.act.view(b.dataset.view as "3d" | "simple")));
+    document.querySelectorAll<HTMLElement>("[data-view]").forEach((b) => (b.onclick = () => this.act.view(b.dataset.view as MapKind)));
     $("#chip-close").onclick = () => ($("#chip").hidden = true);
     const q = $<HTMLSelectElement>("#quality");
     q.value = quality;
     q.onchange = () => this.act.quality(q.value as Quality);
     document.querySelectorAll<HTMLElement>("button[data-tab]").forEach((b) => (b.onclick = () => {
-      if (document.body.dataset.tab === b.dataset.tab) this.openTab("none");
+      const { tab, part = "" } = b.dataset;
+      const open = document.body.dataset;
+      // Closing the buses leaves them, so the options inside them only change what is shown.
+      if (open.tab === tab && (tab === "bus" ? !part : open.part === part)) this.openTab("none");
       else if (b.dataset.tab === "ticket") this.openTicket({});
+      else if (b.dataset.tab === "plan") void this.openPlan();
+      else if (b.dataset.tab === "bus") void this.openBuses(part || undefined);
       else if (b.dataset.tab === "next") this.openNext();
       else if (b.dataset.tab === "future") void this.openFuture();
-      else this.openTab(b.dataset.tab!);
+      else this.openTab(tab!, part);
     }));
   }
 
-  /** The flat map is showing, by choice or while the city loads. It has no 3D halls, so stations open as drawings. */
-  simple(on: boolean, say: string): void {
+  /** The flat map is showing, by choice or while the city loads, or the street map. They have no 3D halls, so stations open as drawings. */
+  simple(on: boolean, say: string, kind: MapKind = on ? "simple" : "3d"): void {
     document.body.classList.toggle("simple", on);
-    press("[data-view]", (b) => (b.dataset.view === "simple") === on);
+    document.body.classList.toggle("street", kind === "street");
+    press("[data-view]", (b) => b.dataset.view === kind);
     this.flat = on;
     this.notice = say;
     $("#chip-say").textContent = tr(say);
@@ -645,25 +749,38 @@ export class Ui {
     if (on && document.body.dataset.tab === "map") this.openTab("none");
   }
 
+  /** Bus roads and local train tracks, once loaded. */
+  local: LocalPaths | null = null;
+  private lines: LinesOn = { bus: true, rail: true };
+
+  private showLines(): void {
+    const on = (id: string) => $(id).getAttribute("aria-pressed") === "true";
+    this.lines = { bus: on("#show-bus"), rail: on("#show-rail") };
+    $("#key-bus").hidden = !this.lines.bus;
+    $("#key-rail").hidden = !this.lines.rail;
+    $("#key").hidden = !this.lines.bus && !this.lines.rail;
+    this.act.lines(this.lines);
+  }
+
   /** Pass on what was chosen in Filters while another map was showing. */
   settle(): void {
     const on = (id: string) => $(id).getAttribute("aria-pressed") === "true";
     this.act.rain(on("#rain"));
     this.act.traffic(on("#traffic"));
     this.act.labels(on("#names"));
+    this.showLines();
     const light = $('[data-light][aria-pressed="true"]').dataset.light!;
     if (light !== "clock") this.act.light(Number(light));
     if (document.body.dataset.tab === "future" && this.future) this.act.future(this.future);
   }
 
   /** The 3D city is on its way. */
-  loading(on: boolean): void {
+  loading(on: boolean, busy = "Loading the 3D city…"): void {
     document.body.classList.toggle("loading", on);
-    const busy = "Loading the 3D city…";
     if (on) this.notice = busy;
     $("#chip-say").textContent = tr(this.notice);
     $("#chip-3d").hidden = on;
-    $("#chip").hidden = !on && !document.body.classList.contains("simple");
+    $("#chip").hidden = !on && !(document.body.classList.contains("simple") && this.notice);
     if (!on && this.notice === busy) $("#chip").hidden = true;
   }
 
@@ -675,9 +792,16 @@ export class Ui {
     $<HTMLSelectElement>("#quality").value = q;
   }
 
+  private get onStreet(): boolean {
+    return document.body.classList.contains("street");
+  }
+
+  /** What the bus panel was showing before Filters or the planner covered it. */
+  private back: string | null = null;
+
   /** On phones one sheet shows at a time; wider screens have room for the panels side by side. */
   private get sheets(): boolean {
-    return $("#tabs").offsetHeight > 0;
+    return $("#tabs").offsetHeight > 0 || (this.onStreet && width() < 900);
   }
 
   private future: FutureShow | null = null;
@@ -729,7 +853,14 @@ export class Ui {
   }
 
   /** A tap on the map: a train, an open station, or one that is not open yet. */
-  tap(p: Picked): void {
+  /** A bus stop tapped while a trip is planned. */
+  tapStop(s: StopAt): void {
+    this.planner?.pick(s);
+  }
+
+  tap(p: Picked | Hit): void {
+    if (p && "bus" in p) return void this.buses?.then((b) => b.track(p.bus));
+    if (FLAT.includes(document.body.dataset.tab!)) return void (p && "station" in p && this.door?.then((d) => d.pick(p.station)));
     if (!p || !("station" in p) || !isFuture(p.station)) return this.act.select(p);
     const { data } = this.future!;
     const s = data.net.byId.get(p.station)![0];
@@ -741,16 +872,38 @@ export class Ui {
     $("#future").scrollTop = 0;
   }
 
-  private openTab(tab: string) {
+  private openTab(tab: string, part = "") {
+    const { tab: was, part: before } = document.body.dataset;
+    // On the street map, closing Filters or the planner goes back to the buses they were opened from.
+    if (was === "bus" && ["view", "plan"].includes(tab) && this.onStreet) this.back = before!;
+    else if (this.back !== null && was !== "bus") {
+      const back = this.back;
+      this.back = null;
+      if (tab === "none" && !this.picked) return void this.openBuses(back);
+    }
     if (document.body.dataset.tab === "future" && tab !== "future") {
       this.act.future(null);
       $("#future-at").hidden = true;
     }
-    document.body.dataset.tab = tab;
+    // Another part of the buses still belongs to the trip.
+    if (tab !== "bus") {
+      this.tripBack = null;
+      $("#bus-back").hidden = true;
+    }
+    Object.assign(document.body.dataset, { tab, part });
+    if (FLAT.includes(was!) && !FLAT.includes(tab)) this.act.plan(null);
     this.sinceText = 1; // draw the map at once
-    document.querySelectorAll<HTMLElement>("button[data-tab]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.tab === tab)));
+    document.querySelectorAll<HTMLElement>("button[data-tab]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.tab === tab && (b.dataset.part ?? "") === part)));
     // Closing a sheet brings back the card it covered.
     if (this.sheets) this.card.hidden = tab !== "none" || !this.picked;
+  }
+
+  /** How many local trains run, while only those are looked at. */
+  locals: () => number | null = () => null;
+
+  /** A card is open. */
+  get shown(): boolean {
+    return !this.card.hidden;
   }
 
   /** Show a train or station, or close the card. */
@@ -769,6 +922,20 @@ export class Ui {
   get inside(): "flat" | "hall" | null {
     // The control room covers everything too.
     return this.control?.open ? "flat" : this.below && (this.flat ? "flat" : "hall");
+  }
+
+  /** The trip planner or the bus screen is open. Its flat map covers the 3D city, which need not be drawn. The street map shows trips and buses itself. */
+  get planning(): boolean {
+    return FLAT.includes(document.body.dataset.tab!) && !this.onStreet;
+  }
+
+  /** The part of the screen the open panel leaves free for the flat map. */
+  private planRoom(): Room {
+    const [top, panel] = [boxOf($("#top")), boxOf($(`#${document.body.dataset.tab}`))];
+    const foot = height() - $("#credits").offsetHeight;
+    // Beside the panel where there is width for both, else above it.
+    if (panel.width < width() * 0.6) return panel.left > width() / 3 ? { x: 0, y: top.bottom, w: panel.left, h: foot - top.bottom } : { x: panel.right, y: 0, w: width() - panel.right, h: foot };
+    return { x: 0, y: top.bottom, w: width(), h: panel.top - top.bottom };
   }
 
   private stops(): Station[] {
@@ -1042,6 +1209,7 @@ export class Ui {
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, w, ht);
     const at = (x: number, z: number) => this.project(x, z, w, ht);
+    this.local?.draw(c, this.lines, dpr, this.scale(w, ht).k, at(0, 0), 0.8);
     drawNetwork(c, this.net, this.tables, at, 1, this.picked && "train" in this.picked ? this.picked.train : null);
     const e = this.act.eye();
     const [x, y] = at(e.fx, e.fz);
@@ -1061,7 +1229,7 @@ export class Ui {
   /** How far the open sheet pushes the middle of the free view up, in pixels. Zero where panels sit at the sides. */
   private lift(): number {
     if (!this.sheets) return 0;
-    const sheet = this.card.hidden ? ["#ticket", "#next", "#track", "#map", "#future"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
+    const sheet = this.card.hidden ? ["#ticket", "#next", "#track", "#map", "#future", "#rail"].map((id) => $(id)).find((e) => e.offsetHeight) : this.card;
     // A sheet at the side leaves the middle free.
     if (!sheet || boxOf(sheet).width < width() / 2) return 0;
     const middle = (boxOf($("#top")).bottom + boxOf(sheet).top) / 2;
@@ -1075,6 +1243,7 @@ export class Ui {
     this.sinceText = 0;
     this.act.lift(this.lift());
     this.announce();
+    this.showAsk();
     const s = this.clock.time;
     $("#clock time").textContent = clockAt(s);
     $("#mode").textContent = this.clock.live ? tr("Now") : this.clock.paused ? tr("Paused") : this.clock.speed === 1 ? "" : `${this.clock.speed}x`;
@@ -1085,7 +1254,9 @@ export class Ui {
     const counts = this.tables.map((t) => t.trains.filter((x) => x.running).length);
     const total = counts.reduce((a, b) => a + b, 0);
     $("#total").textContent = String(total);
-    const list = this.net.lines.map((l, i) => `<li><i class="dot" style="--c:${l.colour}"></i>${tr(l.name.split(" ")[0])} ${counts[i]}</li>`).join("");
+    const local = this.locals();
+    if (local !== null) $("#total").textContent = String(local);
+    const list = local !== null ? `<li><i class="dot" style="--c:#9a7cf0"></i>${tr("Local trains")}</li>` : this.net.lines.map((l, i) => `<li><i class="dot" style="--c:${l.colour}"></i>${tr(l.name.split(" ")[0])} ${counts[i]}</li>`).join("");
     if ($("#per-line").dataset.html !== list) $("#per-line").innerHTML = $("#per-line").dataset.html = list;
     $("#closed").hidden = total > 0 || (s >= SERVICE_START && s <= SERVICE_END);
     if (!this.card.hidden) this.fillCard();

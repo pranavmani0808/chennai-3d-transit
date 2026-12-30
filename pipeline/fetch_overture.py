@@ -1,4 +1,4 @@
-"""Download the Chennai part of Overture's buildings and water to data-cache/.
+"""Download the Chennai part of Overture's buildings, water and places to data-cache/.
 
 Only row groups whose bbox statistics overlap Chennai are read, with HTTP range
 requests (pyarrow prunes them from the footer). Free, anonymous, no API key.
@@ -21,6 +21,7 @@ HTTP = f"https://{BUCKET}.s3.us-west-2.amazonaws.com/?list-type=2&prefix=release
 SETS = {
     "buildings": ("theme=buildings/type=building", ["id", "geometry", "height", "num_floors", "subtype", "class", "bbox"]),
     "water": ("theme=base/type=water", ["id", "geometry", "subtype", "class", "bbox"]),
+    "places": ("theme=places/type=place", ["id", "names", "basic_category", "confidence", "sources", "bbox"]),
 }
 
 

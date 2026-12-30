@@ -28,7 +28,83 @@ ul, ol { list-style: none; }
 #scene { opacity: 0; pointer-events: none; transition: opacity 0.5s; }
 #scene.ready { opacity: 1; pointer-events: auto; }
 #simple { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
-body:not(.simple) #simple { visibility: hidden; }
+body:not(.simple, [data-tab="plan"], [data-tab="bus"]) #simple { visibility: hidden; }
+#street { position: fixed !important; inset: 0; visibility: hidden; }
+.street #street { visibility: visible; }
+.street #simple { visibility: hidden; }
+/* The street map's own buttons, in place of the key. */
+.street #key { display: none !important; }
+#modes, #ride { position: fixed; z-index: 2; display: none; left: 404px; width: 480px; max-width: calc(100% - 404px - var(--gap)); }
+.street:is([data-tab="none"], [data-tab="bus"]):not(.inside) #modes { display: flex; }
+/* On a wide screen a list leaves room for them. */
+@media (min-width: 900px) { .street:is([data-tab="rail"], [data-tab="track"], [data-tab="next"]):not(.inside) #modes { display: flex; } }
+.street[data-tab="none"]:not(.inside) #ride:not([hidden]) { display: flex; }
+.street:has(#card:not([hidden])) #ride { display: none !important; }
+#ride { bottom: calc(var(--foot, 28px) + 12px); gap: 10px; justify-content: space-between; align-items: center; padding: 10px 12px; }
+#ride p { font-size: 14px; } #ride .note { font-size: 12px; } #ride .acts { display: grid; gap: 6px; flex: none; margin: 0; } #ride button { min-height: 40px; }
+/* The sky, where a low view looks past the edge of the map. */
+#street { background: linear-gradient(#a9cdea, #e8f1f6 40%); }
+#ride dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 4px 0; font-size: 14px; } #ride dt { color: var(--dim); } #ride dd { margin: 0; display: flex; justify-content: space-between; gap: 8px; } #ride dd b { min-width: 0; text-align: left; } #ride dd span { flex: none; }
+/* The station whose card is open. */
+#you-at { position: fixed; z-index: 2; display: none; left: 404px; top: 82px; width: 480px; max-width: calc(100% - 404px - var(--gap)); margin: 0; padding: 9px 12px; text-align: center; font-size: 16px; font-weight: 700; }
+.street[data-tab="none"]:not(.inside):has(#card:not([hidden])) #you-at:not([hidden]) { display: block; }
+.street:is([data-tab="none"], [data-tab="bus"]):not(.inside):has(#about.halt:not([hidden])) #you-at:not([hidden]) { display: block; }
+#ride-say { flex: 1; min-width: 0; } #ride .look { white-space: nowrap; flex-wrap: wrap; display: flex; align-items: center; gap: 8px; } #ride select { min-height: 32px; padding: 2px 6px; border-radius: 8px; border: 1px solid #46505c; background: #232a33; color: inherit; font: inherit; font-size: 13px; }
+#about { position: fixed; z-index: 4; display: none; left: 404px; bottom: calc(var(--foot, 28px) + 12px); width: 480px; max-width: calc(100% - 404px - var(--gap)); max-height: calc(100% - var(--foot, 28px) - 180px); overflow: auto; padding: 12px 14px; gap: 10px; justify-content: space-between; align-items: start; background: #161c25; }
+.street:not(.inside, [data-tab="plan"]) #about:not([hidden]) { display: flex; } .street:has(#about:not([hidden])) #ride { display: none !important; }
+#about > div { flex: 1; min-width: 0; } #about-acts { display: flex; gap: 8px; margin-top: 8px; } #about-acts button { flex: 1; min-height: 44px; }
+#about b { font-size: 16px; } #about p { margin: 3px 0; font-size: 14px; } #about small { display: block; margin-top: 4px; color: #aeb7c2; font-size: 12px; } #about-close { flex: none; width: 40px; height: 40px; padding: 0; position: sticky; top: 0; z-index: 1; }
+#ask { position: fixed; z-index: 2; display: none; top: 158px; left: var(--gap); width: 320px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#modes { top: var(--gap); gap: 6px; padding: 6px; border-radius: 12px; background: #161c25; }
+#modes button { flex: 1; min-height: 46px; padding: 2px 4px; font-size: 14px; line-height: 1.15; border-bottom: 3px solid var(--c, #8b97a5); }
+#modes [data-mode="metro"] { --c: #2f7fd6; } #modes [data-mode="bus"] { --c: #e0488a; } #modes [data-mode="rail"] { --c: #9a7cf0; }
+@media (max-width: 899px) {
+  #modes, #ride, #about { left: var(--gap); right: var(--gap); width: auto; max-width: none; } #modes { top: 84px; } #ride, #about { bottom: calc(var(--foot, 44px) + 76px); } #about { max-height: calc(100% - var(--foot, 44px) - 240px); }
+  #ask { top: 148px; right: var(--gap); width: auto; } #about { max-height: calc(100% - var(--foot, 44px) - 290px); }
+  .street #view { top: 84px; max-height: calc(100% - var(--foot, 44px) - 156px); }
+  /* Room above it for the buses themselves. */
+  .street[data-ride] #bus { bottom: calc(var(--foot, 44px) + 72px); max-height: min(34vh, calc(100% - var(--foot, 44px) - 372px)); }
+  /* The options are one row along the bottom that slides sideways. */
+  .street #tabs { display: none; }
+  .street[data-ride]:not([data-ride="city"], [data-tab="plan"]) #open { display: flex; top: auto; right: var(--gap); bottom: calc(var(--foot, 44px) + 6px); left: var(--gap); width: auto; gap: 6px; padding: 6px; overflow-x: auto; scrollbar-width: none; border-radius: 12px; background: #161c25; }
+  .street #open button { flex: 1 0 54px; min-height: 44px; padding: 0 3px; font-size: 14px; line-height: 1.2; white-space: normal; }
+  .street:lang(ta) #open button { flex-basis: 80px; font-size: 12.5px; }
+}
+/* Notices go below the labels. */
+.street :is(#closed, #at) { top: 84px; } .street:has(#at:not([hidden])) #closed { top: 138px; }
+@media (max-width: 899px) { .street :is(#closed, #at, #chip) { top: 202px; } .street:has(#at:not([hidden])) :is(#closed, #chip) { top: 254px; } }
+/* On its side: the labels sit left of the panels. */
+@media (max-height: 500px) and (min-width: 560px) { #modes, #ride, #about { right: auto; width: min(380px, 48%); } #ride .note { display: none; } #about { max-height: calc(100% - var(--foot, 44px) - 220px); } #modes button { min-height: 44px; } .street:is([data-tab="future"], .inside[data-tab="none"]) #open { visibility: hidden; } .street #view { top: 84px; } .street[data-ride] #bus { max-height: none; } .street :is(#closed, #at) { top: 150px; } .street:has(#at:not([hidden])) :is(#closed, #chip) { top: 202px; } }
+@media (max-height: 500px) and (min-width: 560px) { #ask { top: 144px; right: auto; width: min(380px, 48%); } .street #ask button { min-height: 40px; padding-block: 0; } #ride, #about { left: auto; right: var(--gap); } }
+/* The line at the foot says the same. */
+@media (max-height: 620px) and (max-width: 559px) { #ride .note { display: none; } #ride { padding: 8px 10px; } #ride p { font-size: 13px; } }
+/* A bus's kind, on the colour of its board. */
+.board { display: inline-block; padding: 1px 7px; border-radius: 4px; border: 1px solid rgb(255 255 255 / 0.35); background: var(--b); color: var(--i); font-style: normal; font-weight: 700; font-size: 13px; }
+.live button[aria-expanded="true"], .live button[aria-expanded="true"]:hover { background: rgb(242 183 5 / 0.14); border-color: var(--accent); color: var(--text); font-weight: 400; }
+.live button[data-kind] { gap: 6px; } .live button[aria-expanded="true"] span { color: var(--text); white-space: normal; line-height: 1.4; }
+/* The label at the top opens the same panel. */
+.street #tabs [data-tab="bus"] { display: none; }
+/* Where from and where to, with the options below. */
+.street:is([data-tab="none"], [data-tab="bus"]):is([data-ride="metro"], [data-ride="bus"], [data-ride="rail"]):not(.inside) #ask { display: grid; }
+#ask button { min-height: 48px; padding: 4px 12px; text-align: left; line-height: 1.25; background: #1b222c; border-color: #5b6775; } #ask :is(small, b) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #ask small { color: var(--dim); font-size: 12px; } #ask b { font-size: 15px; font-weight: 600; }
+.soon-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .soon-list span { padding: 3px 9px; border-radius: 7px; background: var(--raise); font-variant-numeric: tabular-nums; }
+/* Each way of travelling has its own options. The whole city has none. */
+#open [data-part] { display: none; }
+.street #open button { display: none; }
+.street #open #filters, .street[data-ride="metro"] #open [data-in="metro"], .street[data-ride="bus"] #open [data-in="bus"], .street[data-ride="rail"] #open [data-in="rail"] { display: block; }
+.street:is(:not([data-ride]), [data-ride="city"]) #open { display: none; }
+.street #view .tight, .street:is([data-ride="bus"], [data-ride="rail"]) #view :is(.voice, #voice-say), .street[data-ride="bus"] #show-rail, .street:has([data-mode="metro"][aria-pressed="true"]) :is(#show-rail, #show-bus), .street[data-ride="rail"] #show-bus { display: none; }
+@media (min-width: 900px) { .street:not([data-tab="plan"], .inside):is([data-ride="metro"], [data-ride="bus"], [data-ride="rail"]) #ask { display: grid; } .street #open { top: 214px; } .street #bus { top: 376px; width: 320px; max-height: calc(100% - var(--foot, 28px) - 388px); } .street:is([data-ride="metro"], [data-ride="rail"]) :is(#ticket, #next, #track, #rail, #view) { top: 322px; max-height: calc(100% - var(--foot, 28px) - 334px); } }
+#rail-box label, #bus-way label { display: block; margin-top: 8px; color: var(--dim); font-size: 14px; } :is(#rail-box, #bus-way) select { width: 100%; margin-top: 4px; min-height: 44px; font-size: 16px; color: var(--text); }
+#rail .stops small { display: block; color: var(--dim); }
+.kinds { margin-top: 14px; font-size: 16px; }
+.depots { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 14px; } .depots :is(td, th) { padding: 5px 4px; border-top: 1px solid rgb(255 255 255 / 0.1); text-align: right; } .depots :is(td, th):first-child { text-align: left; } .depots small { color: #7fd6a0; }
+:lang(ta) #modes button { font-size: 12px; white-space: normal; }
+.set .across { grid-column: 1 / -1; }
+/* Only the planner uses the bus timetables, and small screens need the line. */
+/* The trip planner's flat map takes the place of the city and everything about it. */
+:is([data-tab="plan"], [data-tab="bus"]) :is(#scene, #labels) { visibility: hidden; }
+:is([data-tab="plan"], [data-tab="bus"]) :is(#card, #map, #chip, #closed, #at), [data-tab="plan"] #open, body:not(.street)[data-tab="bus"] #open { display: none !important; }
 .simple :is(#map, .deep, #flat, #tabs [data-tab="map"], [data-act="cab"]) { display: none !important; }
 #chip { left: 50%; transform: translateX(-50%); bottom: 46px; max-width: 420px; width: max-content; padding: 8px 10px 8px 14px; display: flex; align-items: center; gap: 10px; }
 #chip button { min-height: 36px; }
@@ -79,14 +155,18 @@ h1, #clock { white-space: nowrap; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px; }
 
 #open { position: fixed; z-index: 2; top: 158px; left: var(--gap); width: 320px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#key { left: var(--gap); bottom: calc(var(--foot, 28px) + 12px); display: none; gap: 14px; padding: 8px 12px; font-size: 13px; }
+[data-tab="none"]:not(.inside) #key.ready:not([hidden]) { display: flex; }
+#key i { display: inline-block; width: 16px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; } #key-bus i { background: #ff8fc0; height: 2px; } #key-rail i { height: 5px; border-radius: 0; background: repeating-linear-gradient(90deg, #5a3ca8 0 3px, #c3a2ff 3px 6px); border: solid #c3a2ff; border-width: 1px 0; }
 #open button { min-height: 46px; font-size: 16px; }
 #open button:not(.primary, [aria-expanded="true"]) { background: #161c25; }
-#ticket, #next, #track, #view, #future { display: none; top: 322px; left: var(--gap); width: 320px; max-height: calc(100% - var(--foot, 28px) - 334px); overflow: auto; }
+:is(#plan, #bus), #ticket, #next, #track, #rail, #view, #future { display: none; top: 376px; left: var(--gap); width: 320px; max-height: calc(100% - var(--foot, 28px) - 388px); overflow: auto; }
+:is(#plan, #bus) { background: rgb(13 18 26 / 0.96); top: 158px; width: 380px; max-height: calc(100% - var(--foot, 28px) - 170px); }
 .tight { display: none; }
 [data-tab="view"] #view { display: grid; gap: 8px; }
 #view h3 { font-size: 13px; font-weight: 600; color: var(--dim); }
-[data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track, [data-tab="future"] #future { display: block; }
-#ticket > header, #next > header, #track > header, #future > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+[data-tab="plan"] #plan, [data-tab="bus"] #bus, [data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track, [data-tab="rail"] #rail, [data-tab="future"] #future { display: block; }
+:is(#plan, #bus) > header, #ticket > header, #next > header, #track > header, #rail > header, #future > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .close { min-height: 36px; width: 36px; padding: 0; flex: none; }
 #trip { display: grid; gap: 12px; }
 #trip label, #next label, #track label { color: var(--dim); font-size: 14px; }
@@ -178,7 +258,7 @@ details button { width: 100%; margin: 8px 0 10px; }
 /* The list of stops says these; a phone keeps that list folded. */
 .brief, .brief-row { display: none; }
 /* One bright button at a time. */
-body:not([data-tab="none"], [data-tab="ticket"]) #fare-open { background: #161c25; border-color: var(--line); color: var(--text); font-weight: 400; }
+body:not([data-tab="none"]) #plan-open { background: #161c25; border-color: var(--line); color: var(--text); font-weight: 400; }
 #card .kind, #next .kind { color: var(--dim); font-size: 13px; }
 .route { height: 6px; border-radius: 3px; background: var(--raise); margin: 10px 0; overflow: hidden; }
 .route i { display: block; height: 100%; background: var(--c); transform-origin: left; }
@@ -281,7 +361,7 @@ body:has(#at:not([hidden])) #closed { top: 84px; }
   /* Filters sits under the header and opens downwards. */
   #open { display: flex; top: 84px; left: auto; right: var(--gap); width: auto; }
   #control-open { display: none; } .tight { display: block; }
-  #fare-open, #next-open, #track-open, [data-tab="ticket"] #open, [data-tab="next"] #open, [data-tab="track"] #open, [data-tab="future"] #open { display: none; }
+  #plan-open, #bus-open, #fare-open, #next-open, #track-open, [data-tab="ticket"] #open, [data-tab="next"] #open, [data-tab="track"] #open, [data-tab="future"] #open { display: none; }
   /* An open sheet covers the platforms. */
   body:not([data-tab="none"]) :is(#inside-acts, #platforms) { visibility: hidden; }
   #open button { min-height: 44px; }
@@ -290,9 +370,13 @@ body:has(#at:not([hidden])) #closed { top: 84px; }
   #tabs button { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; font-size: 14px; white-space: normal; line-height: 1.2; }
   #ticket, #next, #track, #map, #future { display: none; }
   #count span, #per-line { font-size: 13px; white-space: nowrap; }
-  #ticket, #next, #track, #map, #future, #card { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 208px)); overflow: auto; }
-  #ticket, #next, #track { max-height: calc(100% - var(--foot, 44px) - 172px); }
+  :is(#plan, #bus), #ticket, #next, #track, #rail, #map, #future, #card { top: auto; left: var(--gap); right: var(--gap); width: auto; max-width: none; transform: none; bottom: calc(var(--foot, 44px) + 72px); max-height: min(56vh, calc(100% - var(--foot, 44px) - 208px)); overflow: auto; }
+  #ticket, #next, #track, #rail { max-height: calc(100% - var(--foot, 44px) - 172px); }
   [data-tab="ticket"] #ticket, [data-tab="next"] #next, [data-tab="track"] #track, [data-tab="map"] #map { display: block; }
+  :is(#plan, #bus) { max-height: calc(100% - var(--foot, 44px) - 172px); }
+  /* Once there is a way to show, the map gets the top half. */
+  :is(#plan, #bus):has(.found) { max-height: 46vh; bottom: calc(var(--foot, 44px) + 6px); }
+  :is([data-tab="plan"], [data-tab="bus"]):has(.found) #tabs { display: none; }
   [data-tab="future"] #future { display: block; max-height: min(38vh, calc(100% - var(--foot, 44px) - 208px)); }
   #future label { display: flex; align-items: baseline; gap: 8px; } #future-when { font-size: 16px; } #future label, #future-when { white-space: nowrap; }
   #future > header { margin-bottom: 0; }
@@ -309,6 +393,7 @@ body:has(#at:not([hidden])) #closed { top: 84px; }
   #closed { top: 136px; left: var(--gap); right: var(--gap); transform: none; max-width: 480px; flex-wrap: nowrap; padding: 10px 12px; }
   #credits { font-size: 11px; line-height: 1.3; }
   #debug { bottom: auto; top: 90px; }
+  #key { top: 84px; bottom: auto; padding: 5px 10px; font-size: 12px; line-height: 17px; } [data-tab="none"]:not(.inside) #key.ready:not([hidden]) { display: grid; gap: 0; }
 }
 /* Short phones: the drawing needs the height more than the card does. */
 @media (max-width: 559px) and (max-height: 640px) {
@@ -323,9 +408,12 @@ body:has(#at:not([hidden])) #closed { top: 84px; }
   /* Beside the map, in place of the tabs. */
   [data-tab="future"] #future { left: auto; width: min(300px, 45%); top: var(--gap); bottom: calc(var(--foot, 44px) + 6px); max-height: none; }
   [data-tab="future"] #top { max-width: calc(55% - 24px); } [data-tab="future"] #tabs { visibility: hidden; }
-  #card, #map, #next, #track { max-height: calc(100% - var(--foot, 44px) - 160px); }
+  :is(#plan, #bus), :is(#plan, #bus):has(.found) { left: auto; width: min(360px, 50%); top: var(--gap); bottom: calc(var(--foot, 44px) + 6px); max-height: none; }
+  :is([data-tab="plan"], [data-tab="bus"]) #top { max-width: calc(50% - 24px); } :is([data-tab="plan"], [data-tab="bus"]) :is(#tabs, #per-line, #count) { display: none; }
+  #card, #map, #next, #track, #rail { max-height: calc(100% - var(--foot, 44px) - 160px); }
   #ticket { max-height: calc(100% - var(--foot, 44px) - 88px); z-index: 3; }
   #open { top: var(--gap); }
+  #key { top: auto; bottom: calc(var(--foot, 44px) + 72px); }
   #view { top: 84px; max-height: calc(100% - var(--foot, 44px) - 156px); }
   #view h2, #view h3 { display: none; }
   #trip > button { grid-column: 1 / -1; }
@@ -363,19 +451,24 @@ body:has(#at:not([hidden])) #closed { top: 84px; }
 #remind { z-index: 5; top: var(--gap); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100% - 2 * var(--gap))); display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 8px 10px; padding: 10px 12px; border-color: var(--accent); background: #161c25; }
 #remind p { flex: 1 1 170px; } #remind button { min-height: 40px; } #remind .close { width: 40px; }
 /* From any place to any other. */
-#way { margin-bottom: 10px; }
-/* The ticket itself needs the height; New trip brings the choice back. */
-#ticket:not([data-way="door"]) #way:has(~ #fare:not([hidden])) { display: none; }
-#ticket[data-way="door"] :is(#trip, #fare) { display: none; } #ticket:not([data-way="door"]) #door { display: none; }
-#door { grid-column: 1 / -1; } #door form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; } #door label { color: var(--dim); font-size: 14px; }
+:is(#door, #bus-box) form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; } :is(#door, #bus-box) label { color: var(--dim); font-size: 14px; }
 .place { position: relative; }
 .place input { width: 100%; min-height: 44px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: #1b222c; color: var(--text); font: inherit; font-size: 16px; }
 .place input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* Over what follows, so nothing moves under a finger when it closes. */
 .place ul { position: absolute; z-index: 1; left: 0; right: 0; margin-top: 4px; box-shadow: 0 10px 24px rgb(0 0 0 / 0.5); border: 1px solid var(--line); border-radius: 9px; background: #1b222c; overflow: hidden; }
 .place li { min-height: 44px; padding: 5px 12px; cursor: pointer; } .place li small { display: block; color: var(--dim); font-size: 12px; } .place li[aria-selected="true"] { background: var(--raise); } .place .none { color: var(--dim); cursor: default; }
-#door-say { color: var(--accent); } #door-say:empty { display: none; } #door-way h3 { font-size: 16px; }
-.sum { display: grid; grid-template-columns: repeat(3, auto); gap: 8px; margin: 10px 0; } .sum dt { font-size: 12px; } .sum dd { text-align: left; font-size: 18px; font-weight: 700; }
+#door-say { color: var(--accent); } #door-say:empty { display: none; } .ends h3 { font-size: 16px; flex: 1; }
+:is(#door, #bus-box).found form { display: none; } .ends { display: flex; align-items: center; gap: 8px; }
+.live button { display: block; width: 100%; margin-top: 6px; padding: 7px 12px; text-align: left; line-height: 1.35; white-space: normal; } .live button span { display: block; color: var(--dim); font-size: 13px; }
+#bus-box .kind { margin-top: 12px; color: var(--dim); font-size: 14px; } #bus-box .ways button { font-size: 14px; } #bus-box .ways { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fares { display: block; margin-top: 10px; } .fares div { display: flex; justify-content: space-between; gap: 12px; }
+/* The two choices, side by side. */
+.ways { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin: 10px 0; }
+.ways button { display: grid; gap: 3px; align-content: start; padding: 8px 10px; text-align: left; white-space: normal; line-height: 1.3; font-weight: 400; }
+.ways button[aria-pressed="true"] { background: rgb(242 183 5 / 0.14); border-color: var(--accent); color: var(--text); font-weight: 400; }
+.ways b { font-size: 20px; } .ways small { color: var(--dim); font-size: 13px; }
+.rides { display: flex; flex-wrap: wrap; gap: 4px; } .rides i { padding: 1px 7px; border-radius: 6px; background: var(--c); color: #0b0e13; font-style: normal; font-size: 13px; font-weight: 700; }
 /* The control room: a dialog over everything, one column on a phone. */
 #control { width: min(1080px, 100%); max-width: none; max-height: 100%; margin: auto; overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: #121924; color: var(--text); }
 #control[open] { display: grid; gap: 12px; align-content: start; }
@@ -395,14 +488,71 @@ body:has(#at:not([hidden])) #closed { top: 84px; }
 /* Tamil words are longer. */
 :lang(ta) h1 { font-size: 14.5px; }
 :lang(ta) #open button { padding: 0 4px; font-size: 13px; }
+:lang(ta) #tabs button[data-tab] { padding: 0 2px; font-weight: 400; } :lang(ta) #tabs button { font-size: 12px; } @media (max-width: 360px) { #tabs { gap: 4px; } #tabs button { padding: 0 2px; font-size: 12.5px; } #tabs [data-tab="map"] { display: none; } :lang(ta) #tabs button { font-size: 10.5px; } }
 :lang(ta) .set button { padding: 4px 6px; font-size: 12.5px; line-height: 1.2; white-space: normal; }
 :lang(ta) .next ol b { font-size: 10px; letter-spacing: -0.03em; }
 :lang(ta) #door button { padding: 4px 8px; line-height: 1.2; white-space: normal; }
 :lang(ta) .stub { font-size: 10.5px; line-height: 1.3; white-space: normal; }
 :lang(ta) .paper .top { font-size: 11px; } :lang(ta) .paper .facts dd:not(.price) { font-size: 13px; white-space: nowrap; }
 @media (max-width: 960px), (max-height: 660px) { :lang(ta) #count i { display: none; } :lang(ta) :is(#count span, #per-line) { font-size: 12px; } }
+@media (max-width: 380px) { body:has(#closed:not([hidden])) #key { visibility: hidden; } #key { top: auto; bottom: calc(var(--foot, 44px) + 72px); } }
+@media (max-width: 559px) { :lang(ta) #key { top: auto; bottom: calc(var(--foot, 44px) + 72px); } }
+body:has(#card:not([hidden])) #key { visibility: hidden; }
 @media (max-width: 360px) { :lang(ta) h1 { font-size: 12.5px; } :lang(ta) #open button { font-size: 12.5px; } :lang(ta) .next ol b { font-size: 9.5px; } :lang(ta) #count span { display: none; } :lang(ta) #per-line { font-size: 11px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 /* Lifts along a trip. */
 #lifts-on { width: 100%; min-height: 44px; } #lifts { margin: 10px 0; padding: 10px 12px; border-radius: 9px; background: var(--raise); } #lifts h3 { margin-top: 0; }
 #lifts .yes { --c: #4cc38a; } #lifts .ask { --c: #ffb454; } #lifts > p:not(.note) { color: var(--c); } #lifts a { display: inline-block; padding: 6px 0; color: inherit; }
+body:not(.street) #traffic-say, body.simple:not(.street) #traffic { display: none; }
+#credits button { min-height: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; }
+/* Finger-sized, though the line is thin. */
+#credits :is(a, button) { margin: -8px -6px; padding: 8px 6px; display: inline-block; }
+#about-us { width: min(420px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: #121924; color: var(--text); }
+#about-us::backdrop { background: rgb(5 8 13 / 0.55); }
+#about-us header { display: flex; justify-content: space-between; align-items: center; } #about-us p { margin-top: 10px; } #about-us h3 { margin: 16px 0 4px; font-size: 15px; }
+#about-us li { padding: 7px 0; border-top: 1px solid var(--line); } #about-us li span { color: var(--dim); } #about-us a { color: var(--accent); }
+#bus-pull { display: none; }
+@media (max-width: 899px) { #credits .more { display: none; } #credits { padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); } }
+/* The street map on a phone: thin bars, so that the map gets the room. */
+@media (max-width: 899px) and (min-height: 501px) {
+  .street:not(.inside) #top { padding: 4px 6px 4px 12px; align-items: center; } .street:not(.inside) #top h1 { font-size: 15px; } .street:not(.inside) #clock { font-size: 14px; }
+  .street:not(.inside):lang(ta) #top h1, :lang(ta) .street:not(.inside) #top h1 { font-size: 13px; }
+  .street:not(.inside) #lang { min-height: 36px; margin: 0; padding: 0 10px; font-size: 13px; } .street:not(.inside) :is(#count, #per-line) { display: none; }
+  .street #modes { top: 58px; gap: 4px; padding: 3px; } .street #modes button { min-height: 40px; font-size: 13px; }
+  .street #ask { top: 110px; } .street #ask button { display: flex; align-items: baseline; gap: 6px; min-height: 40px; padding: 9px 10px; } .street #ask b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; text-align: left; }
+  .street #view { top: 58px; } .street :is(#closed, #at, #chip) { top: 156px; } .street:has(#at:not([hidden])) :is(#closed, #chip) { top: 206px; }
+  .street[data-ride]:not([data-ride="city"], [data-tab="plan"]) #open { gap: 4px; padding: 3px; } .street #open button { min-height: 40px; font-size: 12.5px; }
+  .street :is(#ride, #about) { bottom: calc(var(--foot, 24px) + 58px); } .street #ride { padding: 8px 10px; } .street #ride p { font-size: 13px; } .street #ride button { font-size: 13px; }
+  .street[data-ride] #bus { bottom: calc(var(--foot, 24px) + 58px); max-height: 176px; padding-top: 0; font-size: 14px; } .street #bus h2 { font-size: 16px; }
+  .street[data-ride] #bus.tall { max-height: calc(100% - var(--foot, 24px) - 58px - 158px); }
+  .street #bus-pull { display: block; position: sticky; top: 0; z-index: 1; width: 100%; min-height: 22px; height: 22px; padding: 0; border: 0; border-radius: 0; background: none; }
+  .street #bus-pull::before { content: ""; display: block; width: 40px; height: 4px; margin: auto; border-radius: 2px; background: #7b8794; }
+  .street #bus :is(#bus-pull, header) { touch-action: none; }
+}
+#ride .count { display: none; color: var(--dim); margin-left: 8px; font-size: 12px; }
+@media (max-width: 899px) and (min-height: 501px) { #ride .count { display: inline; }
+  /* The times take the whole width, with the buttons in a row below. */
+  #ride .look { flex-wrap: nowrap; } #ride:has(dl) { flex-direction: column; align-items: stretch; gap: 8px; } #ride:has(dl) .acts { grid-auto-flow: column; grid-auto-columns: 1fr; } }
+/* On a phone the station's name takes the place of From and To. */
+@media (max-width: 899px) { #you-at { left: var(--gap); right: var(--gap); top: 124px; width: auto; max-width: none; } .street:not(.inside):has(:is(#card, #about.halt):not([hidden])):has(#you-at:not([hidden])) #ask { display: none; } }
+@media (max-height: 500px) and (min-width: 560px) { #you-at { top: 144px; right: auto; width: min(380px, 48%); } }
+/* A bus stop's card: at the side, with the buses on their way there. */
+#about-pull { display: none; }
+#about-buses { margin-top: 10px; border-top: 1px solid #323b47; }
+.coming h3 { margin: 8px 0 4px; font-size: 15px; } .coming > ol:not(.stops) { list-style: none; margin: 0; padding: 0; } .coming small { display: block; margin: 0; color: var(--dim); font-size: 12px; }
+.coming .row { display: grid; grid-template-columns: 58px 1fr auto; gap: 8px; align-items: center; width: 100%; min-height: 44px; padding: 7px 0; border: 0; border-top: 1px solid #262e39; border-radius: 0; background: none; text-align: left; white-space: normal; font-size: 13.5px; font-weight: 400; line-height: 1.3; } .coming .row > span { min-width: 0; }
+.coming .row.plain { grid-template-columns: 1fr auto; } .coming button.row:hover { background: #222a35; } .coming .board { --b: #d6246e; --i: #fff; padding: 2px 4px; text-align: center; overflow-wrap: anywhere; } .coming .when { text-align: right; } .coming .when b { font-size: 14px; } .coming small.gps { color: #6fdc9a; font-weight: 700; }
+#bus-back:not([hidden]) { float: left; width: calc(100% - 56px); min-height: 44px; margin: 0 0 8px; } #bus-back:not([hidden]) + header { float: right; } #bus-back:not([hidden]) + header h2 { display: none; } #bus-box { clear: both; }
+#ride #ride-look { flex: 1; width: auto; min-width: 0; } #door-buses { margin: 12px 0; }
+/* The buses have no one number that is known. */
+.street[data-ride="bus"] :is(#count, #per-line) { display: none; }
+@media (min-width: 900px) { .street #about.halt { left: auto; right: var(--gap); top: var(--gap); bottom: auto; width: 360px; max-height: calc(100% - var(--foot, 28px) - 24px); } }
+@media (min-width: 900px) and (max-width: 1270px) { .street #about.halt { top: 138px; max-height: calc(100% - var(--foot, 28px) - 150px); } }
+@media (max-width: 899px) {
+  .street #about.halt { flex-wrap: wrap; max-height: min(42vh, calc(100% - var(--foot, 44px) - 240px)); } .street #about.halt.tall { max-height: calc(100% - var(--foot, 44px) - 230px); }
+  #about.halt #about-pull:not([hidden]) { display: block; position: sticky; top: -12px; flex: none; width: 100%; min-height: 22px; height: 22px; margin: -10px 0 -8px; padding: 0; border: 0; background: #161c25; }
+  .street:has(#about.halt:not([hidden])) #bus { display: none !important; }
+  /* The buses first; the notes show once it is pulled up. */
+  #about.halt:not(.tall):has(#about-pull:not([hidden])) #about-say :is(small, p) { display: none; }
+  #about-pull::before { content: ""; display: block; width: 40px; height: 4px; margin: auto; border-radius: 2px; background: #7b8794; }
+}

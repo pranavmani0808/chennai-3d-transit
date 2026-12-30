@@ -1,9 +1,10 @@
 // Goes through the built app the way a passenger would, on several screens: node tests/user.mjs [group]
 // Writes shots/user-*.png to look at.
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { chromium, webkit } from "playwright";
 import { preview } from "vite";
+import cfg from "../config/geo.json" with { type: "json" };
 
 await mkdir("shots", { recursive: true });
 const port = 6100 + (process.pid % 300);
@@ -12,10 +13,12 @@ const browser = await chromium.launch({ channel: "chromium", args: ["--use-angle
 const DESK = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 let failed = 0;
+/** SLOW=4 waits four times as long and opens one page at a time, for a computer that is busy with something else. */
+const SLOW = Number(process.env.SLOW) || 1;
 
 async function open(query, options, before, engine = browser) {
   const page = await engine.newPage(options);
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(8000 * SLOW);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && page.errors.push(m.text()));
@@ -31,14 +34,14 @@ async function check(name, run) {
     console.log(`ok    ${name}${note ? `  (${note})` : ""}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL  ${name}: ${e.message.slice(0, 500)}`);
+    console.log(`FAIL  ${name}: ${e.message.slice(0, 500)} ${e.stack.match(/user\.mjs:\d+/g)?.join(" ") ?? ""}`);
   }
 }
 /** Opens the Filters panel if it is closed. */
 const filters = async (page) => { if (!(await page.isVisible("#view"))) await page.click("#filters"); };
 const text = (page, sel) => page.locator(sel).innerText();
 const shot = (page, name) => page.screenshot({ path: `shots/user-${name}.png` });
-const until = (page, fn, arg, options) => page.waitForFunction(fn, arg ?? null, options);
+const until = (page, fn, arg, options) => page.waitForFunction(fn, arg ?? null, options?.timeout ? { ...options, timeout: options.timeout * SLOW } : options);
 /** Pretend it is this time in Chennai. */
 const at = (hhmm) => (page) =>
   page.addInitScript((t) => {
@@ -51,7 +54,7 @@ const at = (hhmm) => (page) =>
 /** Panels that overlap each other or leave the screen, and page errors. */
 const layout = async (page) => {
   const bad = await page.evaluate(() => {
-    const all = [...document.querySelectorAll(".glass, #credits, #open button, #inside button")].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    const all = [...document.querySelectorAll(".glass, #modes, #ask, #credits, #open button, #inside button")].filter((e) => getComputedStyle(e).visibility === "visible").filter((e) => { const bar = document.querySelector("#open"); const r = e.getBoundingClientRect(); return !bar.contains(e) || bar.scrollWidth <= bar.clientWidth || (r.left > 0 && r.right < innerWidth); }).map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
     const out = [];
     for (const [id, r] of all) if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${id} leaves the screen`);
     all.forEach(([a, r], i) => all.slice(i + 1).forEach(([b, s]) => {
@@ -394,7 +397,7 @@ const groups = {
       await filters(page);
       await page.focus("#fare-open");
       const seen = [];
-      for (let i = 0; i < 26; i++) { await page.keyboard.press("Tab"); seen.push(await page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim().slice(0, 14))); }
+      for (let i = 0; i < 32; i++) { await page.keyboard.press("Tab"); seen.push(await page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim().slice(0, 14))); }
       for (const id of ["filters", "whole", "live", "pause", "rain", "quality"]) assert.ok(seen.includes(id), `${id} not reached: ${seen}`);
       await page.focus("#pause"); await page.keyboard.press("Enter");
       assert.equal(await page.getAttribute("#pause", "aria-pressed").then(() => page.waitForTimeout(400)).then(() => page.getAttribute("#pause", "aria-pressed")), "true");
@@ -483,7 +486,8 @@ const groups = {
         const look = (what) => layout(page).catch((e) => bad.push(`${what}: ${e.message.match(/'[^']+'/g)?.join(" ")}`));
         await shot(page, `${slug}-closed`);
         await look("closed");
-        for (const t of ["ticket", "next", "track", "map", "view"]) { await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(250); await shot(page, `${slug}-${t}`); await look(t); }
+        // The narrowest phones have no room for "Live map".
+        for (const t of ["ticket", "next", "track", ...(w > 360 ? ["map"] : []), "view"]) { if (t === "view" && w <= 360) await page.tap("#track-close"); await page.tap(`button[data-tab="${t}"]:visible`); await page.waitForTimeout(250); await shot(page, `${slug}-${t}`); await look(t); }
         await page.evaluate(() => window.__metro.select({ station: "alandur" }));
         await look("station");
         await page.tap('#card [data-act="close"]');
@@ -569,10 +573,10 @@ groups.where = async () => {
       await page.selectOption("#to", "guindy"); await page.click('#trip [type="submit"]');
       await page.click('[data-trip="back"]'); await page.click('[data-trip="new"]');
       assert.equal(await page.inputValue("#from"), "alandur", "a new trip starts here again");
-      await page.click('[data-way="door"]'); await page.waitForSelector("#door-from");
+      await page.click("#ticket-close"); await page.click('button[data-tab="plan"]:visible'); await page.waitForSelector("#door-from");
       const place = await page.inputValue("#door-from");
       assert.equal(place, extra ? "ஆலந்தூர்" : "Alandur");
-      await page.click("#ticket-close");
+      await page.click("#plan-close");
       await page.click('button[data-tab="next"]:visible');
       assert.equal(await page.inputValue("#next-at"), "alandur");
       await page.click("#next-close");
@@ -622,7 +626,7 @@ groups.where = async () => {
   });
 };
 groups.limits = async () => {
-  for (const [kind, options, top, at] of [["laptop", DESK, 32_000, "nandanam"], ["phone", PHONE, 60_000, "alandur"]]) {
+  for (const [kind, options, top, at] of [["laptop", DESK, 83_000, "nandanam"], ["phone", PHONE, 130_000, "alandur"]]) {
     const page = await open(`at=${at}&t=12:00&q=low`, options);
     await check(`${kind}: the view can't go under the ground, too high or off the map`, async () => {
       const w = options.viewport.width / 2;
@@ -652,7 +656,7 @@ groups.limits = async () => {
       await shot(page, `edge-${kind}`);
       assert.ok(low >= 3.99, `lowest ${low}`);
       assert.ok(high <= top + 200, `highest ${high}`);
-      assert.ok(out < 25_000, `off the map by ${out}`);
+      assert.ok(out < 62_000, `off the map by ${out}`);
       const scrolled = await page.evaluate(() => [scrollX, scrollY, document.body.scrollTop]);
       assert.deepEqual(scrolled, [0, 0, 0]);
       return `height ${low.toFixed(0)} m to ${(high / 1000).toFixed(0)} km`;
@@ -1221,7 +1225,7 @@ groups.tamil = async () => {
       assert.equal(await page.evaluate(() => document.documentElement.lang), "ta");
       const bad = [];
       const see = async (name, sel, allow = /$^/) => {
-        const words = (await page.locator(sel).allInnerTexts()).join("\n").split("\n").filter((l) => LATIN.test(l.replace(/Overture Maps|OpenStreetMap|ODbL|MIT|Chennai Metro 3D|CMRL|QR/g, "")) && !allow.test(l));
+        const words = (await page.locator(sel).allInnerTexts()).join("\n").split("\n").filter((l) => LATIN.test(l.replace(/Overture Maps|OpenStreetMap|ODbL|MIT|Chennai Metro 3D|CMRL|QR|ChennaiGTFS|Protomaps|Reclaim Chennai|MTC/g, "")) && !allow.test(l));
         if (words.length) bad.push(`${name}: ${words.slice(0, 4).join(" | ")}`);
         try { await layout(page); } catch (e) { bad.push(`${name}: ${e.message.replace(/\s+/g, " ").slice(0, 200)}`); }
         await shot(page, `ta-${slug}-${name}`);
@@ -1340,54 +1344,771 @@ groups.control = async () => {
   }
 };
 
-groups.door = async () => {
-  for (const [kind, base, extra] of [["laptop", DESK, ""], ["phone", PHONE, "&view=simple"], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&view=simple&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, "&view=simple"]]) {
-    await check(`door to door, ${kind}: T. Nagar to Marina Beach, and back`, async () => {
-      const page = await open(`t=12:00&q=low${extra}`, base);
+groups.plan = async () => {
+  const go = async (page, from, to) => {
+    await page.fill("#door-from", from); await page.press("#door-from", "Enter");
+    await page.fill("#door-to", to); await page.press("#door-to", "Enter");
+    await page.waitForSelector("#door-way .ends h3");
+  };
+  for (const [kind, base, extra] of [["laptop in 3D", DESK, ""], ["phone", PHONE, "&view=simple"], ["phone in 3D", PHONE, ""], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&view=simple&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, "&view=simple"]]) {
+    await check(`trip planner, ${kind}: Tambaram to Chennai Central, both ways to go, and back`, async () => {
+      const page = await open(`t=07:00&q=low${extra}`, base);
+      const slug = kind.replaceAll(" ", "-");
       const ta = kind.includes("Tamil");
       const asked = [];
       page.on("request", (r) => asked.push(r.url()));
-      await page.click('button[data-tab="ticket"]:visible');
-      assert.ok(!asked.some((u) => u.includes("places.json")), "places load only when wanted");
-      await page.click('[data-way="door"]');
+      await page.click('button[data-tab="ticket"]:visible'); await page.click("#ticket-close");
+      assert.ok(!asked.some((u) => /places|transit/.test(u)), "timetables load only when wanted");
+      await page.click('button[data-tab="plan"]:visible');
       await page.waitForSelector("#door-from");
-      await page.fill("#door-from", ta ? "தி. நகர்" : "t nagar");
-      await page.waitForSelector("#door-from-list li");
-      await shot(page, `door-list-${kind.replaceAll(" ", "-")}`);
-      await page.press("#door-from", "Enter");
-      await page.fill("#door-to", ta ? "மெரினா" : "marina beach");
-      await page.click("#door-to-list li >> nth=0");
-      await page.waitForSelector("#door-way .sum");
-      const way = await text(page, "#door-way");
-      if (ta) assert.doesNotMatch(way.replace(/[AP]M/g, ""), /[A-Za-z]{3,}/);
-      else assert.match(way, /Thiyagaraya Nagar to Marina Beach[\s\S]*Total time[\s\S]*\d+ min[\s\S]*₹\d+[\s\S]*Teynampet[\s\S]*Blue Line to[\s\S]*Leaves Teynampet at 12:\d\d PM[\s\S]*Get off at[\s\S]*to Marina Beach/);
       await layout(page);
-      await page.evaluate(() => { const t = document.querySelector("#ticket"); t.scrollTop = document.querySelector("#door-way").offsetTop - t.offsetTop; });
-      await shot(page, `door-${kind.replaceAll(" ", "-")}`);
+      await page.fill("#door-from", ta ? "தாம்பரம்" : "tambaram");
+      await page.waitForSelector("#door-from-list li");
+      await shot(page, `plan-list-${slug}`);
+      await go(page, "tambaram", "chennai central");
+      assert.equal(await page.locator(".ways button").count(), 2);
+      await page.waitForTimeout(1500);
+      const picture = () => page.evaluate(() => document.querySelector("#simple").toDataURL());
+      const first = await picture();
+      await layout(page);
+      await shot(page, `plan-${slug}`);
+      await page.click('[data-door="easiest"]');
+      assert.equal(await page.getAttribute('[data-door="easiest"]', "aria-pressed"), "true");
+      if (ta) assert.match(await text(page, "#door-way"), /புறநகர் ரயில்/);
+      else assert.match(await text(page, "#door-way"), /Suburban train to[\s\S]*Leaves Tambaram at 7:\d\d AM[\s\S]*Get off at/);
+      await page.waitForTimeout(1500);
+      assert.notEqual(await picture(), first, "the map shows the other way");
+      await layout(page);
+      await shot(page, `plan-easiest-${slug}`);
       await page.click('[data-door="back"]');
-      if (!ta) assert.match(await text(page, "#door-way"), /Marina Beach to Thiyagaraya Nagar/);
-      // On its side the open panel lies over the header.
-      if (!kind.includes("side")) await page.click("#lang"); await page.waitForTimeout(300);
-      assert.match(await text(page, "#door-way"), ta || kind.includes("side") ? /Total time/ : /மொத்த நேரம்/);
-      await page.click('[data-door="ticket"]');
-      assert.match(await text(page, "#fare"), /₹\d+/);
-      assert.equal(await page.locator("#door").isVisible(), false);
+      if (!ta) assert.match(await text(page, "#door-way .ends h3"), /Chennai Central.* to Tambaram/);
+      await page.click('[data-door="change"]');
+      assert.ok(await page.isVisible("#door-to"));
+      await page.click("#plan-close");
+      assert.equal(await page.isVisible("#plan"), false);
+      if (kind.includes("3D")) {
+        await page.waitForTimeout(500);
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#scene")).visibility), "visible", "the city is back");
+      }
       assert.deepEqual(page.errors, []);
       await page.close();
     });
   }
-  await check("door to door: unknown words, the same place twice, a near place, and late at night", async () => {
+  await check("trip planner: unknown words, the same place twice, a near place, a ticket, and late at night", async () => {
     const page = await open("t=23:50&view=simple", DESK);
-    await page.click('button[data-tab="ticket"]:visible'); await page.click('[data-way="door"]'); await page.waitForSelector("#door-from");
+    await page.click('button[data-tab="plan"]:visible'); await page.waitForSelector("#door-from");
     await page.fill("#door-from", "qqzzxx"); assert.match(await text(page, "#door-from-list"), /No place found/);
     await page.press("#door-from", "Escape"); await page.click('#door [type="submit"]'); assert.match(await text(page, "#door-say"), /Choose a place from the list for both/);
     await page.fill("#door-from", "mylapore"); await page.press("#door-from", "Enter"); await page.fill("#door-to", "mylapore"); await page.press("#door-to", "Enter");
     assert.match(await text(page, "#door-say"), /two different places/);
     await page.fill("#door-to", "kapaleeshwarar temple"); await page.press("#door-to", "Enter");
-    assert.match(await text(page, "#door-way"), /does not help[\s\S]*Walk to/);
-    await page.fill("#door-from", "velachery"); await page.press("#door-from", "Enter"); await page.fill("#door-to", "anna nagar east"); await page.press("#door-to", "Enter");
-    assert.match(await text(page, "#door-way"), /No trains now\. This is the first trip of the morning[\s\S]*at 5:\d\d AM/);
+    assert.match(await text(page, "#door-way"), /Walking is the quickest way[\s\S]*Walk to/);
+    await page.click('[data-door="change"]'); await go(page, "velachery", "anna nagar east");
+    assert.match(await text(page, "#door-way"), /min[\s\S]*Leave at/);
     await page.close();
+    const day = await open("t=12:00&view=simple", DESK);
+    await day.click('button[data-tab="plan"]:visible'); await day.waitForSelector("#door-from");
+    await go(day, "alandur", "egmore");
+    await day.click('[data-door="ticket"]');
+    assert.match(await text(day, "#fare"), /₹\d+/);
+    assert.equal(await day.isVisible("#plan"), false);
+    await day.close();
+  });
+  await check("trip planner: a file that will not load says so, and opening it again works", async () => {
+    const page = await open("t=12:00&view=simple", PHONE, (p) => p.route("**/transit.json", (r) => r.abort(), { times: 1 }));
+    await page.click('button[data-tab="plan"]:visible');
+    await page.waitForFunction(() => /could not load/.test(document.querySelector("#door").textContent));
+    await page.click("#plan-close"); await page.click('button[data-tab="plan"]:visible');
+    await page.waitForSelector("#door-from");
+    await page.close();
+  });
+  await check("trip planner: a phone six times slower than this computer", async () => {
+    const page = await open("t=09:00&view=simple", PHONE);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const time = async (run) => { const t = Date.now(); await run(); return Date.now() - t; };
+    const opened = await time(async () => { await page.click('button[data-tab="plan"]:visible'); await page.waitForSelector("#door-from"); });
+    await page.fill("#door-from", "tambaram"); await page.press("#door-from", "Enter"); await page.fill("#door-to", "ennore");
+    const found = await time(async () => { await page.press("#door-to", "Enter"); await page.waitForSelector(".ways"); });
+    const frames = await page.evaluate(() => new Promise((done) => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 2000 ? requestAnimationFrame(f) : done(n / 2); }; f(); }));
+    assert.ok(opened < 4000 && found < 2500, `${opened} ms to open, ${found} ms to search`);
+    await page.close();
+    return `${opened} ms to open, ${found} ms to search, ${frames.toFixed(0)} frames a second`;
+  });
+};
+
+groups.home = async () => {
+  for (const [kind, base, extra] of [["laptop in 3D", DESK, "q=low"], ["phone in 3D", PHONE, ""], ["phone", PHONE, "view=simple"], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "view=simple&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, "view=simple"]]) {
+    await check(`home map, ${kind}: shows bus roads and local trains, and Filters hides each`, async () => {
+      const page = await open(`t=13:00&paused&${extra}`, base);
+      await page.waitForSelector("#key.ready");
+      await page.waitForTimeout(1500);
+      await layout(page);
+      assert.ok(await page.isVisible("#key"));
+      await shot(page, `home-${kind.replaceAll(" ", "-")}`);
+      const flat = extra.includes("simple");
+      const picture = async () => { await page.waitForTimeout(400); return flat ? page.evaluate(() => document.querySelector("#simple").toDataURL()) : (await page.screenshot()).toString("base64"); };
+      await filters(page);
+      const all = await picture();
+      await page.click("#show-bus");
+      const noBus = await picture();
+      assert.notEqual(noBus, all, "bus roads go");
+      await page.click("#show-rail");
+      assert.notEqual(await picture(), noBus, "local trains go");
+      await filters(page); await page.click("#filters");
+      assert.equal(await page.isVisible("#key"), false, "nothing to explain");
+      await filters(page); await page.click("#show-rail"); await page.click("#filters");
+      assert.ok(await page.isVisible("#key-rail"));
+      assert.equal(await page.isVisible("#key-bus"), false);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("home map: without the file for buses and local trains, the metro still shows", async () => {
+    const page = await open("t=13:00&view=simple", PHONE, (p) => p.route("**/lines.json", (r) => r.abort()));
+    assert.equal(await page.isVisible("#key"), false);
+    assert.equal(await text(page, "#total"), "28");
+    await page.close();
+  });
+  await check("home map: a phone six times slower than this computer", async () => {
+    const page = await open("t=13:00&view=simple", PHONE);
+    await page.waitForSelector("#key.ready");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const frames = await page.evaluate(() => new Promise((done) => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 3000 ? requestAnimationFrame(f) : done(n / 3); }; f(); }));
+    // Dragging and zooming draw every road again for each picture.
+    const moving = await page.evaluate(() => new Promise((done) => { let n = 0; const t = performance.now(); const { map } = window.__metro; const f = () => { n++; map.wait = 0; map.x += 20; map.k *= 1.004; performance.now() - t < 5000 ? requestAnimationFrame(f) : done(n / 5); }; f(); }));
+    assert.ok(frames > 25 && moving > 12, `${frames} frames a second, ${moving} while moving`);
+    await page.close();
+    return `${frames.toFixed(0)} frames a second, ${moving.toFixed(0)} while moving`;
+  });
+};
+
+groups.street = async () => {
+  const see = (page) => page.evaluate(() => { const m = window.__metro.street; return { zoom: m.getZoom(), pitch: m.getPitch(), ...m.getCenter() }; });
+  const still = async (page) => { await page.waitForTimeout(400); await until(page, () => !window.__metro.street.isMoving()); };
+  /** Tap where a station is on the map. */
+  const tapStation = async (page, name, touch) => {
+    const [x, y] = await page.evaluate((n) => { const m = window.__metro.street; const f = m.querySourceFeatures("stations").find((g) => g.properties.name === n); const q = m.project(f.geometry.coordinates); return [q.x, q.y]; }, name);
+    await (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  };
+  for (const [kind, base, extra] of [["laptop", DESK, ""], ["phone", PHONE, ""], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, ""]])
+    await check(`street map, ${kind}: opens on all Chennai, from our own files only`, async () => {
+      const away = [];
+      const page = await open(`t=13:00&paused&view=street${extra}`, base, (p) => p.on("request", (r) => !/^(http:\/\/localhost|blob:|data:)/.test(r.url()) && away.push(r.url())));
+      await until(page, () => window.__metro.street.areTilesLoaded() && window.__metro.street.queryRenderedFeatures({ layers: ["cities"] }).length > 0);
+      await page.waitForTimeout(800);
+      await layout(page);
+      const on = await page.evaluate(() => Object.fromEntries(["metro", "bus", "rail", "highway", "water", "trains"].map((id) => [id, window.__metro.street.queryRenderedFeatures({ layers: [id] }).length > 0])));
+      assert.ok(Object.values(on).every(Boolean), JSON.stringify(on));
+      // The whole city on a small screen is too far off for road numbers.
+      if (kind === "laptop") assert.ok(await page.evaluate(() => window.__metro.street.queryRenderedFeatures({ layers: ["road-numbers"] }).length > 3));
+      assert.equal(await page.isVisible("#chip"), false);
+      assert.deepEqual(away, []);
+      assert.deepEqual(page.errors, []);
+      await shot(page, `street-${kind.replaceAll(" ", "-")}`);
+      await page.close();
+    });
+  await check("street map, phone: tap a station, follow a train, hide lines, plan a trip and come back", async () => {
+    const page = await open("t=13:00&view=street", PHONE);
+    await until(page, () => window.__metro.street.areTilesLoaded());
+    await tapStation(page, "Vadapalani", true);
+    await until(page, () => /Vadapalani/.test(document.querySelector("#card").innerText));
+    await page.click("#card .close");
+    await page.click('button[data-tab="track"]:visible');
+    await page.locator("[data-train]").first().click();
+    await still(page);
+    const a = await see(page);
+    assert.ok(a.zoom > 15 && a.pitch > 40, JSON.stringify(a));
+    await until(page, () => window.__metro.street.getLayer("models"), null, { timeout: 15_000 });
+    await until(page, ([lng, lat]) => { const c = window.__metro.street.getCenter(); return Math.hypot(c.lng - lng, c.lat - lat) > 0.0002; }, [a.lng, a.lat], { timeout: 60_000 });
+    await page.click('[data-mode="bus"]');
+    await page.waitForSelector("#bus-no");
+    await filters(page);
+    await page.click("#show-bus");
+    assert.equal(await page.evaluate(() => window.__metro.street.getLayoutProperty("bus", "visibility")), "none");
+    await page.click("#filters");
+    await page.click('[data-mode="metro"]');
+    await page.click("#go-to");
+    await page.waitForSelector("#door-to");
+    // A station tapped on the map fills the empty box.
+    await page.evaluate(() => window.__metro.tap("guindy"));
+    await until(page, () => /Guindy/.test(document.querySelector("#door-from").value));
+    assert.deepEqual(await page.evaluate(() => ["#street", "#simple"].map((s) => getComputedStyle(document.querySelector(s)).visibility)), ["visible", "hidden"]);
+    await page.click("#plan-close");
+    await page.click('[data-mode="bus"]');
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.__metro.street.getLayoutProperty("bus", "visibility")), "none", "still hidden in Filters");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+  await check("street map: a tab in the background waits, instead of giving up on the map", async () => {
+    const page = await browser.newPage(DESK);
+    await page.addInitScript(() => {
+      // Nothing is drawn while hidden, and half a minute passes at once.
+      const [draw, wait] = [window.requestAnimationFrame, window.setTimeout];
+      window.away = true;
+      Object.defineProperty(document, "hidden", { get: () => window.away });
+      window.requestAnimationFrame = (f) => (window.away ? wait(() => window.requestAnimationFrame(f), 50) : draw(f));
+      window.setTimeout = (f, ms, ...a) => wait(f, ms === 30_000 && window.away ? 300 : ms, ...a);
+    });
+    await page.goto(`http://localhost:${port}/?shot&t=13:00&view=street`);
+    await page.waitForTimeout(1500);
+    assert.ok(!(await page.evaluate(() => window.__metro?.street)));
+    await page.evaluate(() => { window.away = false; document.dispatchEvent(new Event("visibilitychange")); });
+    await until(page, () => window.__metro?.street, null, { timeout: 15_000 });
+    assert.ok(await page.evaluate(() => document.body.classList.contains("street")));
+    await page.close();
+  });
+  await check("street map: Filters changes to it and back, and the language changes its names", async () => {
+    const page = await open("t=13:00&view=simple", DESK);
+    await filters(page);
+    await page.click('[data-view="street"]');
+    await until(page, () => window.__metro?.street, null, { timeout: 30_000 });
+    assert.equal(await page.getAttribute('[data-view="street"]', "aria-pressed"), "true");
+    const names = () => page.evaluate(() => JSON.stringify(window.__metro.street.getLayoutProperty("cities", "text-field")));
+    const english = await names();
+    await page.click("#lang");
+    assert.notEqual(await names(), english);
+    await page.click("#lang");
+    await page.click('[data-mode="metro"]');
+    await filters(page);
+    await page.click('[data-view="simple"]');
+    await until(page, () => window.__metro?.map && !window.__metro.street, null, { timeout: 30_000 });
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+  await check("street map: without its code, the simple map takes over; without its tiles, the metro still shows", async () => {
+    const page = await browser.newPage(PHONE);
+    await page.route("**/street-*.js", (r) => r.abort());
+    await page.goto(`http://localhost:${port}/?t=13:00&view=street`);
+    await until(page, () => /simple map/.test(document.querySelector("#chip-say").textContent), null, { timeout: 20_000 });
+    assert.ok(await page.isVisible("#simple"));
+    await page.close();
+    const bare = await open("t=13:00&view=street", PHONE, (p) => p.route("**/chennai.pmtiles", (r) => r.abort()));
+    await until(bare, () => window.__metro.street.queryRenderedFeatures({ layers: ["metro"] }).length > 0);
+    await bare.close();
+  });
+  await check("street map: the browser behind Safari shows it, with the 3D parts", async () => {
+    const safari = await webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {});
+    const page = await open("t=13:00&view=street&at=alandur", DESK, null, safari);
+    await until(page, () => window.__metro.street.getLayer("models"), null, { timeout: 20_000 });
+    await page.waitForTimeout(1500);
+    assert.deepEqual(page.errors, []);
+    await shot(page, "street-safari");
+    await safari.close();
+  });
+  await check("street map: a phone six times slower than this computer", async () => {
+    const page = await browser.newPage(PHONE);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const start = Date.now();
+    await page.goto(`http://localhost:${port}/?shot&t=13:00&view=street`);
+    await until(page, () => window.__metro?.stats.ready, null, { timeout: 40_000 });
+    const opened = Date.now() - start;
+    await page.waitForTimeout(3000);
+    const rate = (how) => page.evaluate((h) => new Promise((done) => { let n = 0; const m = window.__metro.street; const t = performance.now(); const f = () => { n++; if (h === "pan") m.panBy([3, 2], { duration: 0 }); if (h === "zoom") m.jumpTo({ zoom: m.getZoom() + 0.012 }); performance.now() - t < 4000 ? requestAnimationFrame(f) : done(n / 4); }; f(); }), how);
+    const [rest, pan, zoom] = [await rate(""), await rate("pan"), await rate("zoom")];
+    await page.evaluate(() => window.__metro.street.jumpTo({ center: [80.2015, 13.0044], zoom: 16.5, pitch: 55 }));
+    await until(page, () => window.__metro.street.getLayer("models"), null, { timeout: 30_000 });
+    await page.waitForTimeout(3000);
+    const near = await rate("pan");
+    const note = `${(opened / 1000).toFixed(1)} s to open; frames a second: ${[rest, pan, zoom, near].map((x) => x.toFixed(0)).join(", ")} at rest, dragging, zooming, dragging in 3D`;
+    assert.ok(rest > 25 && pan > 15 && zoom > 12 && near > 12, note);
+    await page.close();
+    return note;
+  });
+};
+
+groups.fly = async () => {
+  // Stand-in for the live service: one bus of each kind along 70V, and one whose kind is not given.
+  const paths = JSON.parse(await readFile(new URL("../public/data/paths/70V.json", import.meta.url), "utf8"));
+  const { stops, routes } = JSON.parse(await readFile(new URL("../public/data/transit.json", import.meta.url), "utf8"));
+  const trips = (r) => r[4].reduce((n, l) => n + l[1].length, 0);
+  const end = (r) => stops[r[2].reduce((a, d) => a + d, 0)][0];
+  // The way that the panel shows first: the one with the most buses a day.
+  const ways = Map.groupBy(routes.filter((r) => r[0] === 0 && r[1] === "70V"), end);
+  const [way] = [...ways.values()].sort((a, b) => b.reduce((n, r) => n + trips(r), 0) - a.reduce((n, r) => n + trips(r), 0));
+  const work = way.sort((a, b) => trips(b) - trips(a)).flatMap((r) => r[5]).find((w) => paths[w]);
+  const steps = paths[work];
+  const sum = [0, 0];
+  const road = Array.from({ length: steps.length / 2 }, (_, i) => [(sum[0] += steps[i * 2] * 5), (sum[1] += steps[i * 2 + 1] * 5)]);
+  const kinds = [{}, { service: "Express" }, { service: "Deluxe" }, { ac: true, electric: true }, { service: "Premium", ac: true }];
+  const buses = kinds.map((k, i) => {
+    const n = Math.round(((i + 1) * road.length) / 7);
+    const [[x, z], [x2, z2]] = [road[n], road[n + 1]];
+    return { bus: `T${i}`, plate: "", lon: cfg.LON0 + x / (cfg.M_PER_DEG_LON_EQUATOR * Math.cos((cfg.LAT0 * Math.PI) / 180)), lat: cfg.LAT0 - z / cfg.KY, bearing: (Math.atan2(x2 - x, z - z2) * 180) / Math.PI, fix_age_s: 5, trip_id: `${work}-S-UP-1`, ...k };
+  });
+  const live = async (p) => (await at("13:00")(p), p.route("https://api.reclaim.city/**", (r) => r.fulfill({ json: { buses }, headers: { "access-control-allow-origin": "*" } })));
+  const see = (page) => page.evaluate(() => { const m = window.__metro.street; return { zoom: m.getZoom(), pitch: m.getPitch(), lng: m.getCenter().lng, lat: m.getCenter().lat }; });
+  const landed = (page, zoom) => until(page, (z) => window.__metro.street.getZoom() > z && !window.__metro.street.isMoving(), zoom, { timeout: 15_000 });
+  const sizes = [["laptop", DESK, ""], ["phone", PHONE, ""], ["small phone, Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, ""]];
+  const flights = sizes.map(([kind, options, extra]) => () => check(`fly, ${kind}: down to a metro train, a local train and the buses, and back up`, async () => {
+    const page = await open(`view=street${extra}`, options, live);
+    const name = kind.replaceAll(/[ ,]+/g, "-");
+    assert.ok(!(await page.isVisible('[data-mode="city"]')));
+    await layout(page);
+    // Each way of travelling has its own options, and the home view has none.
+    const offered = () => page.evaluate(() => [...document.querySelectorAll("#open button, #tabs button")].filter((e) => e.offsetWidth).map((e) => e.dataset.part ? `${e.dataset.tab}-${e.dataset.part}` : e.dataset.tab ?? "control").join());
+    assert.equal(await offered(), "");
+    for (const mode of ["metro", "rail"]) {
+      await page.click(`[data-mode="${mode}"]`);
+      await landed(page, 17);
+      const a = await see(page);
+      assert.ok(a.pitch > 50, `pitch ${a.pitch}`);
+      await until(page, ([lng, lat]) => { const c = window.__metro.street.getCenter(); return Math.hypot(c.lng - lng, c.lat - lat) > 0.0003; }, [a.lng, a.lat], { timeout: 60_000 });
+      assert.ok((await text(page, "#ride-say")).length > 20);
+      await shot(page, `fly-${name}-${mode}`);
+      await layout(page);
+      assert.equal(await offered(), mode === "metro" ? "ticket,next,track,view" : "rail-next,rail-track,view");
+      if (mode === "rail") {
+        await page.click('[data-tab="rail"][data-part="next"]');
+        await page.waitForSelector("#rail .stops li");
+        await layout(page);
+        await shot(page, `fly-${name}-rail-next`);
+        await page.click('[data-tab="rail"][data-part="track"]');
+        await page.waitForSelector("[data-local]");
+        await layout(page);
+        // Both ends of its run are named, and its card says the same.
+        // On a wide screen the ways of travelling stay in reach.
+        const wide = page.viewportSize().width >= 900;
+        assert.equal(await page.isVisible("#modes"), wide);
+        if (wide) {
+          await page.click('[data-mode="metro"]');
+          assert.equal(await page.evaluate(() => document.body.dataset.tab), "none");
+          await page.click('[data-mode="rail"]');
+          await page.click('[data-tab="rail"][data-part="track"]');
+          await page.waitForSelector("[data-local]");
+        }
+        const ends = await page.evaluate(() => { const b = document.querySelector("[data-local]"); return { id: b.dataset.local, row: b.innerText }; });
+        assert.match(ends.row, /( to |முதல்)[\s\S]*(Started at|புறப்பட்டது)/);
+        await page.click("[data-local] >> nth=0");
+        await until(page, (id) => window.__metro.riding() === id && document.querySelector("#ride-say dl"), ends.id);
+        assert.ok(!(await page.isVisible("#rail")));
+        await landed(page, 17);
+        await filters(page);
+        await layout(page);
+        assert.deepEqual(await page.evaluate(() => ["#show-bus", "#show-rail", "#voice", "#live"].map((s) => !!document.querySelector(s).offsetWidth)), [false, true, false, true]);
+        await page.click("#filters");
+      }
+      if (mode === "rail") {
+        await page.selectOption("#ride-look", "ac");
+        await until(page, () => /2|9/.test(document.querySelector("#ride-say label").innerText) && document.querySelector("#ride-look").value === "ac");
+      }
+      if (mode === "rail") { const from = await page.evaluate(() => window.__metro.chasing()); await page.click("#ride-next"); await until(page, (f) => { const c = window.__metro.chasing(); return c && Math.hypot(c.x - f.x, c.z - f.z) > 100; }, from); }
+    }
+    // From and To, by this way of travelling only.
+    await page.click("#go-to");
+    await page.waitForSelector("#door-to");
+    await page.fill("#door-from", "tambaram"); await page.press("#door-from", "Enter");
+    await page.fill("#door-to", "guindy"); await page.press("#door-to", "Enter");
+    await page.waitForSelector("#door-way .soon-list span");
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('#door-way .rides i')].every((i) => /Train|ரயில்/.test(i.textContent))));
+    // The route is on the street map, whole and clear of the panel.
+    const drawn = async (slug) => {
+      await until(page, () => window.__metro.street.getLayer("trip") && !window.__metro.street.isMoving() && window.__metro.street.queryRenderedFeatures({ layers: ["trip"] }).length > 0);
+      await page.waitForTimeout(400);
+      const { points, ends, free } = await page.evaluate(() => {
+        const m = window.__metro.street;
+        const p = document.querySelector("#plan").getBoundingClientRect(), top = document.querySelector("#top").getBoundingClientRect(), foot = document.querySelector("#credits").getBoundingClientRect();
+        const side = p.width < innerWidth * 0.6;
+        const free = !side ? [0, top.bottom, innerWidth, p.top] : p.left > innerWidth / 3 ? [0, top.bottom, p.left, foot.top] : [p.right, 0, innerWidth, foot.top];
+        return { points: m.querySourceFeatures("trip").reduce((n, f) => n + f.geometry.coordinates.flat().length / 2, 0), ends: m.querySourceFeatures("trip-marks", { filter: ["==", ["get", "kind"], "end"] }).map((f) => { const q = m.project(f.geometry.coordinates); return [q.x, q.y]; }), free };
+      });
+      assert.ok(points > 12, `${points} points`);
+      assert.ok(ends.length >= 2 && ends.every(([x, y]) => x > free[0] && x < free[2] && y > free[1] && y < free[3]), JSON.stringify({ ends, free }));
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#simple")).visibility), "hidden");
+      await layout(page);
+      await shot(page, `fly-${name}-trip${slug}`);
+    };
+    await drawn("");
+    await page.click('[data-door="all"]');
+    await page.waitForSelector("#door-way .ways");
+    assert.equal(await page.locator('[data-door="all"]').count(), 0);
+    await drawn("-all");
+    await page.click("#plan-close");
+    assert.equal(await page.evaluate(() => window.__metro.street.getLayoutProperty("trip", "visibility")), "none");
+    await landed(page, 17);
+    assert.match(await text(page, "#go-from"), /Tambaram|தாம்பரம்/);
+    await layout(page);
+    await page.click('[data-mode="city"]');
+    // A railway station and a bus stop tell about themselves when they are tapped.
+    const tap = async (x, z, zoom, what) => {
+      await page.evaluate(([c, zoom]) => { const m = window.__metro.street; m.stop(); m.fire("dragstart"); m.jumpTo({ center: c, zoom, pitch: 40, padding: { top: 0, left: 0, right: 0, bottom: 0 } }); }, [[cfg.LON0 + x / (cfg.M_PER_DEG_LON_EQUATOR * Math.cos((cfg.LAT0 * Math.PI) / 180)), cfg.LAT0 - z / cfg.KY], zoom]);
+      await page.waitForTimeout(2500 * SLOW);
+      const at = await page.evaluate(() => { const m = window.__metro.street; const p = m.project(m.getCenter()); return [p.x, p.y]; });
+      await page.mouse.click(...at);
+      await page.waitForSelector("#about b");
+      await page.waitForSelector("#about-buses li");
+      assert.ok(await page.isVisible("#you-at"));
+      const said = await text(page, "#about");
+      await layout(page);
+      await shot(page, `fly-${name}-${what}`);
+      await page.click("#about-close");
+      return said;
+    };
+    const kodambakkam = await tap(3351, -308, 17.5, "station");
+    if (!extra) { assert.match(kodambakkam, /Kodambakkam[\s\S]*Trains coming[\s\S]* to Chennai Beach\s+\d+ min\s+\d+:\d\d [AP]M\s+Timetable/); }
+    const { stops: halts } = JSON.parse(await readFile(new URL("../public/data/near/4_-2.json", import.meta.url), "utf8"));
+    const court = halts.find((h) => h[3] === "High Court");
+    const said = await tap(court[0], court[1], 19.5, "halt");
+    if (!extra) assert.match(said, /High Court[\s\S]*Buses coming[\s\S]* to [\s\S]*(Timetable|Live GPS)/);
+    await page.click('[data-mode="bus"]');
+    await page.waitForSelector("#bus-no");
+    assert.equal(await offered(), "bus-find,bus-track,bus-fare,bus-types,view");
+    await layout(page);
+    await shot(page, `fly-${name}-find`);
+    await page.click('[data-part="types"]');
+    await page.waitForSelector("[data-kind]");
+    await page.waitForTimeout(500);
+    await landed(page, 17.5);
+    assert.equal(await page.locator("[data-kind]:visible").count(), 8);
+    await shot(page, `fly-${name}-kinds`);
+    await layout(page);
+    await page.click('[data-kind="gold"]');
+    await landed(page, 20);
+    assert.match(await text(page, '[data-kind="gold"]'), /P570S/);
+    await page.click('[data-part="track"]');
+    await page.fill("#bus-no", "70V"); await page.press("#bus-no", "Enter");
+    await page.waitForSelector(".live [data-bus]");
+    await layout(page);
+    await page.click('[data-part="fare"]');
+    await page.waitForSelector("#bus .fares");
+    const fare = async () => Number((await text(page, "#bus .fares dd >> nth=0")).slice(1));
+    const far = await fare();
+    await page.selectOption("#fare-to", "1");
+    await until(page, () => document.querySelector("#bus .fares dd").innerText === "₹5");
+    assert.ok(far > 5 && far <= 24, `₹${far}`);
+    await layout(page);
+    await shot(page, `fly-${name}-fare`);
+    await page.click('[data-part="find"]');
+    assert.ok((await page.locator("#bus .stops li").count()) > 10);
+    // Filters covers the buses and gives them back.
+    await filters(page);
+    assert.equal(await page.getAttribute("body", "data-ride"), "bus");
+    await layout(page);
+    await page.click("#filters");
+    await page.waitForSelector("#bus .stops li");
+    await page.click('[data-part="track"]');
+    await page.waitForSelector(".live [data-bus]");
+    assert.equal(await page.evaluate(() => [...window.__metro.drive.buses.values()].map((b) => b.type ?? "plain").sort().join()), "ac,deluxe,express,gold,plain");
+    if (!extra) assert.match(await text(page, "#bus .live"), /Type not given/);
+    await until(page, () => window.__metro.street.getZoom() > 17 && window.__metro.chasing(), null, { timeout: 20_000 });
+    await page.locator('[data-bus="T3"]').click();
+    await landed(page, 18.4);
+    await shot(page, `fly-${name}-bus`);
+    await page.click('[data-mode="city"]');
+    await until(page, () => window.__metro.street.getZoom() < 11.5 && window.__metro.street.getPitch() < 1, null, { timeout: 15_000 });
+    assert.ok(!(await page.isVisible("#bus")) && !(await page.isVisible("#ride")));
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }));
+  if (SLOW > 1) for (const f of flights) await f();
+  else await Promise.all(flights.map((f) => f()));
+  await check("fly: at night it says that nothing runs, and dragging stops the following", async () => {
+    const page = await open("t=02:00&view=street", PHONE);
+    await page.click('[data-mode="metro"]');
+    await until(page, () => /No metro trains/.test(document.querySelector("#ride-say").innerText));
+    await page.click('[data-mode="rail"]');
+    await until(page, () => /No local trains/.test(document.querySelector("#ride-say").innerText));
+    await layout(page);
+    await page.close();
+    const day = await open("t=13:00&view=street", DESK);
+    await day.click('[data-mode="metro"]');
+    await landed(day, 17);
+    await day.mouse.move(1000, 400); await day.mouse.down(); await day.mouse.move(800, 300, { steps: 5 }); await day.mouse.up();
+    assert.equal(await day.evaluate(() => window.__metro.chasing() ?? null), null);
+    await day.close();
+  });
+  for (const [kind, options] of [["laptop", DESK], ["phone", PHONE]])
+    await check(`fly, ${kind}: a metro train is followed, another can be tapped, and a tapped station is named at the top`, async () => {
+      const page = await open("t=13:00&view=street", options, live);
+      await page.click('[data-mode="metro"]');
+      await landed(page, 17);
+      const now = () => page.evaluate(() => window.__metro.following()?.id);
+      const metroOn = () => page.getAttribute('[data-mode="metro"]', "aria-pressed");
+      const first = await now();
+      assert.ok(first);
+      // Moving the map lets go of it, and one button takes it up again.
+      await page.mouse.move(200, 330); await page.mouse.down(); await page.mouse.move(260, 360, { steps: 6 }); await page.mouse.up();
+      await page.waitForSelector("#ride-again");
+      assert.equal(await now(), undefined);
+      await page.click("#ride-again");
+      assert.equal(await now(), first);
+      // Its times are those of the timetable.
+      const want = await page.evaluate(() => { const M = window.__metro; const t = M.following(); return [t.from, t.to].map((s) => s.name.replace("Chennai International ", "")); });
+      const said = await text(page, "#ride-say dl");
+      for (const n of want) assert.ok(said.includes(n), said);
+      assert.equal(said.match(/\d+:\d\d [AP]M/g).length, (said.match(/Next stop/) ? 3 : 2), said);
+      await layout(page);
+      // Beside another train on its viaduct: a tap on its front coach, well above the ground below it.
+      await page.evaluate(() => { const M = window.__metro; const m = M.street; const c = M.chasing(); const o = m.getCenter(); const f = M.following(); const p = M.tables.flatMap((t) => t.trains).filter((t) => t.running && t !== f && t.phase === "moving" && t.nextIn > 25 && t.line.profile.railAt(t.d) > 5).map((t) => t.line.alignment.point(t.d)).sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z))[0]; m.stop(); m.fire("dragstart"); m.jumpTo({ center: [o.lng + (p.x - c.x) / 108500, o.lat - (p.z - c.z) / 110600], zoom: 17.6, pitch: 55 }); });
+      const seen = () => page.evaluate((first) => { const M = window.__metro; for (const t of M.tables.flatMap((x) => x.trains)) { if (!t.running || t.id === first || t.line.profile.railAt(t.d) < 5) continue; const q = M.onScreen(t, 30 * t.dir); if (q && q[0] > 20 && q[0] < innerWidth - 20 && document.elementFromPoint(q[0], q[1])?.className === "maplibregl-canvas") return [t.id, ...q]; } }, first);
+      let s;
+      for (let i = 0; i < 50 && !(s = await seen()); i++) await page.waitForTimeout(100);
+      assert.ok(s, "no other train to tap");
+      await (options.hasTouch ? page.touchscreen.tap(s[1], s[2]) : page.mouse.click(s[1], s[2]));
+      await until(page, (id) => window.__metro.following()?.id === id, s[0]);
+      assert.equal(await metroOn(), "true");
+      // All its stops, while the view stays with it.
+      await page.click("#ride-more");
+      await page.waitForSelector("#card .run");
+      assert.equal(await now(), s[0]);
+      await page.click("#card .close");
+      assert.equal(await now(), s[0]);
+      await page.evaluate(() => window.__metro.tap("guindy"));
+      await page.waitForSelector("#you-at");
+      assert.equal(await text(page, "#you-at"), "You are at Guindy Station");
+      assert.equal(await metroOn(), "true");
+      await layout(page);
+      await shot(page, `fly-${kind}-you-at`);
+      await page.click("#card .close");
+      assert.ok(!(await page.isVisible("#you-at")));
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  await check("fly: bus stops have signs, can be tapped as From and To, and the nearest one is the start", async () => {
+    const page = await open("t=13:00&view=street", PHONE, live);
+    await page.click('[data-mode="bus"]');
+    await until(page, () => window.__metro.street.getLayer("bus-stops"), null, { timeout: 15_000 });
+    await landed(page, 17);
+    const tap = async (lng, lat) => {
+      await page.evaluate((c) => { const m = window.__metro.street; m.stop(); m.fire("dragstart"); m.jumpTo({ center: c, zoom: 14.8, pitch: 0, bearing: 0, padding: { top: 0, left: 0, right: 0, bottom: 0 } }); }, [lng, lat]);
+      const seen = () => page.evaluate(() => { const m = window.__metro.street; return m.queryRenderedFeatures({ layers: ["bus-stops"] }).map((f) => ({ name: f.properties.name, ...m.project(f.geometry.coordinates) })).find((p) => p.x > 30 && p.x < 350 && document.elementFromPoint(p.x, p.y)?.className === "maplibregl-canvas"); });
+      // The signs of the new place are drawn a moment after the jump.
+      await page.waitForTimeout(600);
+      let s;
+      for (let i = 0; i < 50 && !(s = await seen()); i++) await page.waitForTimeout(100);
+      assert.ok(s, "no bus stop to tap");
+      await page.touchscreen.tap(s.x, s.y);
+      return s.name;
+    };
+    const from = await tap(80.2337, 13.0418);
+    await until(page, (n) => document.querySelector("#about-say").innerText.includes(n), from);
+    // Its name at the top, and the buses on their way, each with both ends of its run.
+    assert.match(await text(page, "#you-at"), /^You are at /);
+    await page.waitForSelector("#about-buses li");
+    const row = await text(page, "#about-buses li >> nth=0");
+    assert.match(row, / to [\s\S]*min[\s\S]*[AP]M[\s\S]*(Timetable|Live GPS)/);
+    await layout(page);
+    await shot(page, "fly-phone-bus-stop");
+    await page.click("#about-pull");
+    assert.equal(await page.getAttribute("#about-pull", "aria-expanded"), "true");
+    await layout(page);
+    await page.click('[data-end="from"]');
+    assert.ok(!(await page.isVisible("#you-at")));
+    await until(page, (n) => document.querySelector("#door-from")?.value === n, from);
+    const to = await tap(80.2207, 13.0085);
+    await until(page, () => document.querySelector("#door-way .ways"));
+    assert.ok((await text(page, "#door-way")).includes(to));
+    assert.deepEqual(page.errors, []);
+    await page.context().grantPermissions(["geolocation"]);
+    await page.context().setGeolocation({ longitude: 80.2337, latitude: 13.0418 });
+    await page.click('[data-door="change"]');
+    await page.click("#door-me");
+    await until(page, () => /Nearest bus stop/.test(document.querySelector("#door-say").innerText) || /Panagal|Pondy|Nagar/.test(document.querySelector("#door-from").value));
+    await page.close();
+  });
+  for (const [kind, options] of [["laptop", DESK], ["phone", PHONE]])
+    await check(`fly, ${kind}: a trip lists its buses, one can be tracked, and it goes back to the trip`, async () => {
+      const page = await open("view=street", options, live);
+      await page.click('[data-mode="bus"]');
+      await page.waitForSelector("#bus-no");
+      await page.click("#go-from");
+      await page.waitForSelector("#door-from");
+      await page.fill("#door-from", "royapettah new college"); await page.press("#door-from", "Enter");
+      await page.fill("#door-to", "poonamallee"); await page.press("#door-to", "Enter");
+      const row = page.locator("#door-buses button").first();
+      await row.waitFor();
+      const said = await row.innerText();
+      assert.match(said, / to [\s\S]*Reaches [\s\S]*[AP]M[\s\S]*min[\s\S]*(Timetable|Live GPS)/);
+      await layout(page);
+      const no = said.split("\n")[0];
+      await row.click();
+      await until(page, (n) => document.querySelector("#bus-way h3")?.innerText.startsWith(`Bus ${n}`), no);
+      assert.equal(await page.evaluate(() => document.body.dataset.part), "track");
+      await layout(page);
+      await page.click("#bus-back");
+      await page.waitForSelector("#door-buses button");
+      assert.match(await text(page, "#door-way .ends h3"), /Royapettah New College to Poonamallee/);
+      assert.ok(!(await page.isVisible("#bus-back")));
+      await page.click("#plan-close");
+      // A local train tells the same as a metro train, from a tap on its last coaches.
+      await page.click('[data-mode="rail"]');
+      await landed(page, 17);
+      const id = await page.evaluate(() => window.__metro.riding());
+      await page.mouse.move(200, 330); await page.mouse.down(); await page.mouse.move(245, 350, { steps: 5 }); await page.mouse.up();
+      await page.waitForSelector("#ride-again");
+      let q;
+      for (let i = 0; i < 40 && !q; i++) { q = await page.evaluate((id) => { for (const k of [-3, -2, 2, 3]) { const p = window.__metro.onRail(id, k * 21); if (p && document.elementFromPoint(p[0], p[1])?.className === "maplibregl-canvas") return p; } }, id); if (!q) await page.waitForTimeout(100); }
+      assert.ok(q, "no local train to tap");
+      await (options.hasTouch ? page.touchscreen.tap(...q) : page.mouse.click(...q));
+      await page.waitForSelector("#ride-again", { state: "hidden" });
+      assert.equal(await page.evaluate(() => window.__metro.riding()), id);
+      const times = await text(page, "#ride-say dl");
+      assert.match(times, /From[\s\S]*[AP]M[\s\S]*Last stop[\s\S]*[AP]M/);
+      if (!options.hasTouch) assert.match(await text(page, "#per-line"), /^\s*Local trains\s*$/);
+      await page.click("#ride-more");
+      await page.waitForSelector("#about-buses .stops li");
+      await layout(page);
+      await page.click("#about-close");
+      assert.equal(await page.evaluate(() => window.__metro.riding()), id);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  await check("fly: each way of travelling shows only its own things, and the top view shows all three", async () => {
+    const page = await open("t=13:00&view=street", PHONE, live);
+    await until(page, () => window.__metro.street.getLayer("models"), null, { timeout: 20_000 });
+    const shown = () => page.evaluate(() => ["metro", "bus", "rail"].filter((id) => window.__metro.street.getLayoutProperty(id, "visibility") !== "none").join());
+    const moving = async () => { const at = () => page.evaluate(() => JSON.stringify(window.__metro.locals().running.map((t) => t.spot.x))); const was = await at(); await page.waitForTimeout(500); return (await at()) !== was; };
+    assert.equal(await shown(), "metro,bus,rail");
+    for (const mode of ["bus", "metro", "rail"]) {
+      await page.click(`[data-mode="${mode}"]`);
+      await page.waitForTimeout(400);
+      assert.equal(await shown(), mode);
+      assert.equal(await moving(), mode === "rail", `local trains in ${mode}`);
+    }
+    await page.click('[data-mode="city"]');
+    await page.waitForTimeout(400);
+    assert.equal(await shown(), "metro,bus,rail");
+    await page.close();
+  });
+  await check("fly: a phone six times slower than this computer", async () => {
+    const page = await open("t=13:00&view=street", PHONE, async (p) => { await live(p); await (await p.context().newCDPSession(p)).send("Emulation.setCPUThrottlingRate", { rate: 6 }); });
+    const rate = () => page.evaluate(() => new Promise((done) => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 3000 ? requestAnimationFrame(f) : done(Math.round(n / 3)); }; f(); }));
+    // The 3D parts are fetched and built just after the map opens.
+    await until(page, () => window.__metro.street.getLayer("models"), null, { timeout: 20_000 });
+    await page.waitForTimeout(500);
+    const seen = [];
+    for (const mode of ["metro", "rail", "bus"]) {
+      await page.click(`[data-mode="${mode}"]`);
+      seen.push(await rate());
+      await landed(page, 17);
+      seen.push(await rate());
+    }
+    await page.click("#go-from");
+    await page.waitForSelector("#door-from");
+    await page.fill("#door-from", "tambaram"); await page.press("#door-from", "Enter");
+    await page.fill("#door-to", "guindy"); await page.press("#door-to", "Enter");
+    await page.waitForSelector("#door-way .ways");
+    seen.push(await rate());
+    const note = `with a trip: ${seen[6]}; frames a second flying and following: metro ${seen[0]}, ${seen[1]}; local ${seen[2]}, ${seen[3]}; buses ${seen[4]}, ${seen[5]}`;
+    assert.ok(Math.min(...seen) > 12, note);
+    await page.close();
+    return note;
+  });
+  await check("fly: the browser behind Safari flies to all three", async () => {
+    const safari = await webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {});
+    const page = await open("t=13:00&view=street", DESK, live, safari);
+    for (const mode of ["metro", "rail", "bus"]) { await page.click(`[data-mode="${mode}"]`); await page.waitForTimeout(500); await landed(page, 17); }
+    await page.waitForTimeout(3500);
+    await shot(page, "fly-safari");
+    assert.deepEqual(page.errors, []);
+    await safari.close();
+  });
+};
+
+groups.bus = async () => {
+  // Stand-in for the live service: three 21G buses along its busiest way, and one with no trip.
+  const { stops, routes } = JSON.parse(await readFile(new URL("../public/data/transit.json", import.meta.url), "utf8"));
+  const count = (r) => r[4].reduce((n, l) => n + l[1].length, 0);
+  const most = (list, key) => { const n = new Map(); for (const r of list) n.set(key(r), (n.get(key(r)) ?? 0) + count(r)); return [...n].sort((a, b) => b[1] - a[1])[0]; };
+  const end = (r) => stops[r[2].reduce((a, d) => a + d, 0)][0];
+  const all = routes.filter((r) => r[0] === 0 && r[1] === "21G");
+  const [seq] = most(all.filter((r) => end(r) === most(all, end)[0]), (r) => r[2].join());
+  const main = all.find((r) => r[2].join() === seq);
+  let s = 0;
+  const line = main[2].map((d) => stops[(s += d)]);
+  const lonlat = (x, z) => ({ lon: cfg.LON0 + x / (cfg.M_PER_DEG_LON_EQUATOR * Math.cos((cfg.LAT0 * Math.PI) / 180)), lat: cfg.LAT0 - z / cfg.KY });
+  const answer = (shift) => ({ buses: [[8, "J1727"], [15, "K0429"], [22, "K0181"]].map(([i, bus]) => {
+    const [a, b] = [line[i], line[i + 1]];
+    const f = 0.3 + shift;
+    return { bus, plate: `TN01AN${bus.slice(1)}`, ...lonlat(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f), bearing: (Math.atan2(b[1] - a[1], a[2] - b[2]) * 180) / Math.PI, fix_age_s: 130, trip_id: `${main[5][0]}-S-UP-1`, low_floor: true };
+  }).concat({ bus: "K9999", plate: "", ...lonlat(0, 0), bearing: 0, fix_age_s: 30 }) });
+  const live = (reply) => async (p) => { let n = 0; await p.route("https://api.reclaim.city/**", (r) => reply(r, n++)); };
+  const good = live((r, n) => r.fulfill({ json: answer(n * 0.1), headers: { "access-control-allow-origin": "*" } }));
+  const pick = async (page, no) => {
+    if (!(await page.isVisible("#bus-no"))) await page.click('button[data-tab="bus"]:visible');
+    await page.waitForSelector("#bus-no"); await page.fill("#bus-no", no); await page.press("#bus-no", "Enter");
+    await page.waitForSelector("#bus-way h3");
+  };
+  for (const [kind, base, extra] of [["laptop in 3D", DESK, "q=low"], ["phone", PHONE, "view=simple"], ["small phone in Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "view=simple&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, "view=simple"]]) {
+    await check(`MTC buses, ${kind}: find a route, see its stops and buses, track one, and go back`, async () => {
+      const page = await open(extra, base, good);
+      const slug = kind.replaceAll(" ", "-");
+      const ta = kind.includes("Tamil");
+      await page.click('button[data-tab="bus"]:visible'); await page.waitForSelector("#bus-no");
+      await layout(page);
+      await page.fill("#bus-no", "21");
+      await page.waitForSelector("#bus-no-list li");
+      await shot(page, `bus-list-${slug}`);
+      await pick(page, "21g");
+      await page.waitForSelector(".live button");
+      assert.equal(await page.locator(".live button").count(), 3);
+      assert.ok((await page.locator("#bus-way .stops li").count()) === line.length);
+      if (!ta) assert.match(await text(page, "#bus-way"), /Bus 21G[\s\S]*3 buses on the road now[\s\S]*Next stop[\s\S]*GPS 2 min ago[\s\S]*Reclaim Chennai/);
+      await page.waitForTimeout(1500);
+      const picture = () => page.evaluate(() => document.querySelector("#simple").toDataURL());
+      const first = await picture();
+      await layout(page);
+      await shot(page, `bus-${slug}`);
+      await page.click('.live [data-bus="K0429"]');
+      await page.waitForTimeout(1500);
+      assert.notEqual(await picture(), first, "the map moves to the bus");
+      if (!ta) assert.match(await text(page, "#bus-way"), /TN01AN0429[\s\S]*about \d+ min/);
+      await layout(page);
+      await shot(page, `bus-track-${slug}`);
+      await page.click('[data-bus="stop"]');
+      assert.equal(await page.locator(".live button").count(), 3);
+      if ((await page.locator("[data-way]").count()) > 1) { await page.click('[data-way="1"]'); assert.equal(await page.getAttribute('[data-way="1"]', "aria-pressed"), "true"); }
+      await page.click('[data-bus="change"]');
+      assert.ok(await page.isVisible("#bus-no"));
+      await page.click("#bus-close");
+      assert.equal(await page.isVisible("#bus"), false);
+      if (kind.includes("3D")) {
+        await page.waitForTimeout(500);
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#scene")).visibility), "visible", "the city is back");
+      }
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+  await check("MTC buses: positions refresh, stop when closed, and are not asked for at another time of day", async () => {
+    const asked = [];
+    const page = await open("view=simple", PHONE, async (p) => { await good(p); p.on("request", (r) => r.url().includes("reclaim") && asked.push(r.url())); });
+    await pick(page, "21G"); await page.waitForSelector(".live button");
+    await page.waitForTimeout(16_000);
+    assert.equal(asked.length, 2, "asks again after 15 seconds");
+    await page.click("#bus-close"); await page.waitForTimeout(16_000);
+    assert.equal(asked.length, 2, "asks nothing once closed");
+    await page.close();
+    asked.length = 0;
+    const then = await open("t=09:00&view=simple", PHONE, async (p) => { await good(p); p.on("request", (r) => r.url().includes("reclaim") && asked.push(r.url())); });
+    await pick(then, "21G");
+    assert.match(await text(then, "#bus-way"), /Live buses show only when the time is Live now/);
+    assert.equal(asked.length, 0);
+    await then.close();
+  });
+  await check("MTC buses: when the live service is down, the route and timetable still show", async () => {
+    const page = await open("view=simple", PHONE, live((r) => r.abort()));
+    await pick(page, "570");
+    await page.waitForFunction(() => /Live buses could not load/.test(document.querySelector("#bus-way").textContent));
+    assert.ok((await page.locator("#bus-way .stops li").count()) > 5);
+    await page.close();
+  });
+  await check("MTC buses: a phone six times slower than this computer", async () => {
+    const page = await open("view=simple", PHONE, good);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const t = Date.now();
+    await page.click('button[data-tab="bus"]:visible'); await page.waitForSelector("#bus-no");
+    const opened = Date.now() - t;
+    await page.fill("#bus-no", "21G"); await page.press("#bus-no", "Enter"); await page.waitForSelector(".live button");
+    const all = Date.now() - t;
+    const frames = await page.evaluate(() => new Promise((done) => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 2000 ? requestAnimationFrame(f) : done(n / 2); }; f(); }));
+    assert.ok(opened < 4000 && all < 7000, `${opened} ms to open, ${all} ms to buses`);
+    await page.close();
+    return `${opened} ms to open, ${all} ms until buses show, ${frames.toFixed(0)} frames a second`;
   });
 };
 

@@ -21,12 +21,14 @@ import { Vehicles } from "./render/vehicles.ts";
 import { View } from "./render/view.ts";
 import { Rain } from "./render/weather.ts";
 import { MIRROR_LAYER, Wet } from "./render/wet.ts";
+import { LocalLines } from "./render/lines.ts";
 import { Labels } from "./ui/labels.ts";
+import type { CityLines, Roads } from "./ui/lines.ts";
 import { height, keepWhole, spot, width } from "./ui/page.ts";
 import type { Actions, Light, Picked, Ui } from "./ui/ui.ts";
 
 export interface Engine {
-  actions: Omit<Actions, "view" | "lang">;
+  actions: Omit<Actions, "view" | "lang" | "plan">;
   /** Take over from the simple map, showing what it showed. */
   run(picked: Picked, train: TrainState | null): void;
   stop(): void;
@@ -42,6 +44,11 @@ export interface Start {
   query: URLSearchParams;
   quality: Quality;
   picked: () => Picked;
+  /** Bus roads and local train tracks, or nothing if they would not load. */
+  lines: Promise<CityLines | void>;
+  roads: Promise<Roads | void>;
+  /** Draw the flat map, which the trip planner uses. */
+  flat: (dt: number) => void;
   progress: (p: number) => void;
   /** Called with the quality the device settled on. */
   settled: (q: Quality) => void;
@@ -54,7 +61,7 @@ const LEVELS: Quality[] = ["high", "medium", "low", "lite"];
 const breathe = () => new Promise((r) => setTimeout(r));
 
 /** Build the 3D city behind the simple map. */
-export async function start3d({ net, tables, clock, ui, base: BASE, query, quality, progress, settled, tooSlow }: Start): Promise<Engine> {
+export async function start3d({ net, tables, clock, ui, base: BASE, query, quality, lines, roads: cityRoads, flat, progress, settled, tooSlow }: Start): Promise<Engine> {
   const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
   // The other levels smooth edges in their own buffer; doing it twice costs time for nothing.
   const smooth = quality === "low" || quality === "lite";
@@ -128,6 +135,17 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     track.detail = level.fine;
     void city.setQuality(level);
   };
+  let local: LocalLines | null = null;
+  let shownLines = { bus: true, rail: true };
+  void lines.then((data) => {
+    if (!data || stopped) return;
+    local = new LocalLines(data);
+    local.on = shownLines;
+    scene.add(local.group);
+    labels.addLocal(data.stations.filter((s) => s.major));
+    view.widen(data.stations);
+    void cityRoads.then((r) => r && !stopped && local!.addRoads(r));
+  });
   let future: { lines: FutureLines; show: FutureShow } | null = null;
   const showFuture = async (show: FutureShow | null) => {
     labels.future(show);
@@ -170,6 +188,11 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     traffic: (on) => (vehicles.enabled = on),
     future: (show) => void showFuture(show).catch((e) => console.error(e)),
     labels: (on) => (labels.enabled = on),
+    lines: (on) => {
+      shownLines = on;
+      if (local) local.on = on;
+      labels.localOn = on.rail;
+    },
     quality: (q) => {
       setQuality(q);
       settled(q);
@@ -267,6 +290,15 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     const real = Math.max(0, now - last) / 1000;
     last = now;
     const dt = Math.min(real, 0.1);
+    // The planner's flat map covers the city, so a slow device can put all its effort there.
+    if (ui.planning && shown > 3) {
+      clock.tick(real);
+      for (const x of tables) x.update(clock.time);
+      flat(dt);
+      ui.update(dt);
+      frames = since = 0;
+      return;
+    }
     const was = clock.time;
     clock.tick(real);
     const indoors = ui.inside === "hall";
@@ -300,6 +332,7 @@ export async function start3d({ net, tables, clock, ui, base: BASE, query, quali
     signals.update(env, tables);
     stations.update(env);
     if (future?.lines.group.visible) future.lines.update(dt, env);
+    local?.update(env);
     vehicles.update(dt, clock.rate, env);
     lamps.update(env);
     rain.update(env, view.camera.position);

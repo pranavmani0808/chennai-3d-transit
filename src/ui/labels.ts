@@ -4,12 +4,16 @@ import { endsLine, type FutureShow } from "../sim/future.ts";
 import type { Env } from "../render/env.ts";
 import type { TrainView } from "../render/trains.ts";
 import { nameOf, onLang, tr } from "./lang.ts";
+import { RAIL_COLOUR, type LocalStation } from "./lines.ts";
 import { boxOf } from "./page.ts";
 
 /** Station names over the 3D view, plus where the chosen train is going. */
 export class Labels {
   enabled = true;
   private readonly items: { el: HTMLElement; s: Station; at: Vector3; major: boolean; w: number; opens: number }[] = [];
+  /** Names along the local train tracks, which can't be tapped. */
+  private readonly locals: { el: HTMLElement; s: LocalStation; at: Vector3; w: number }[] = [];
+  localOn = true;
   private readonly tag = document.createElement("div");
   private readonly p = new Vector3();
   private readonly panels = document.querySelectorAll<HTMLElement>(".glass, #open button");
@@ -26,7 +30,7 @@ export class Labels {
     this.tag.hidden = true;
     this.root.append(this.tag);
     onLang(() => {
-      for (const i of this.items) {
+      for (const i of [...this.items, ...this.locals]) {
         i.el.textContent = nameOf(i.s);
         const hidden = i.el.hidden;
         i.el.hidden = false;
@@ -52,6 +56,18 @@ export class Labels {
     }
     // Interchanges and termini claim their space first.
     this.items.sort((a, b) => Number(b.major) - Number(a.major) || Number(a.opens > 0) - Number(b.opens > 0));
+  }
+
+  addLocal(stations: LocalStation[]): void {
+    const named = new Set(this.items.map((i) => i.s.name));
+    for (const s of stations) {
+      if (named.has(s.name)) continue;
+      const el = document.createElement("div");
+      el.textContent = nameOf(s);
+      el.style.setProperty("--c", RAIL_COLOUR);
+      this.root.append(el);
+      this.locals.push({ el, s, at: new Vector3(s.x, 9, s.z), w: el.offsetWidth });
+    }
   }
 
   future(show: FutureShow | null): void {
@@ -99,6 +115,10 @@ export class Labels {
     const on = this.enabled && !env.underground;
     for (const i of this.items) {
       if (on && (!i.opens || this.at !== null)) place(i.el, i.at, i.w, i.major ? Infinity : 9000);
+      else i.el.hidden = true;
+    }
+    for (const i of this.locals) {
+      if (on && this.localOn) place(i.el, i.at, i.w, Infinity);
       else i.el.hidden = true;
     }
   }

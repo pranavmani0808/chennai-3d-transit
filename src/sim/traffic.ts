@@ -40,7 +40,7 @@ interface Road {
   lanes: Lane[] | null;
 }
 
-const KINDS: Record<VehicleKind, { length: number; speed: number; share: number }> = {
+export const KINDS: Record<VehicleKind, { length: number; speed: number; share: number }> = {
   bike: { length: 2, speed: 11.5, share: 0.38 },
   auto: { length: 2.9, speed: 9, share: 0.17 },
   car: { length: 4.3, speed: 12.5, share: 0.36 },

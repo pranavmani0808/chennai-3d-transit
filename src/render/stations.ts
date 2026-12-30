@@ -1,3 +1,4 @@
+import { pacer } from "../sim/pause.ts";
 import { AdditiveBlending, BoxGeometry, CanvasTexture, Color, ConeGeometry, DoubleSide, Group, InstancedBufferAttribute, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, type BufferGeometry, type Material } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -26,6 +27,9 @@ export function stationModel(s: Station): [key: string, geo: StationGeometry] {
   for (const p of BAKED_PARTS) geo[p] = forBake(geo[p]);
   return [`${s.underground ? "under" : "above"}${Math.abs(rail)}`, geo];
 }
+
+/** Models of elevated stations that are ready, by the height of their rails. */
+type Made = Map<number, ReturnType<typeof stationModel>>;
 
 /** The street entrance modelled in Blender (pipeline/entrance.py), by part. */
 export type Entrance = Record<"solid" | "pit" | "glass" | "tint" | "lights", BufferGeometry>;
@@ -71,7 +75,18 @@ export class Stations {
   private readonly platform = new MeshStandardMaterial({ vertexColors: true, color: "#c9cbcd", roughness: 0.45, emissive: "#ffe6bd", emissiveIntensity: 0 });
   private readonly boards = new MeshBasicMaterial({ side: DoubleSide });
 
-  constructor(net: Network, baked: Baked, entrances: Entrances) {
+  /** The same, with a rest after each kind of station, for a page that must keep moving meanwhile. */
+  static async slowly(net: Network, baked: Baked, entrances: Entrances, rest: () => Promise<void>): Promise<Stations> {
+    const made: Made = new Map();
+    for (const s of net.lines.flatMap((l) => l.stations)) {
+      if (s.underground || made.has(Math.round(s.rail))) continue;
+      made.set(Math.round(s.rail), stationModel(s));
+      await rest();
+    }
+    return new Stations(net, baked, entrances, made);
+  }
+
+  constructor(net: Network, baked: Baked, entrances: Entrances, made: Made = new Map()) {
     this.baked = baked;
     const concrete = makeConcreteTexture();
     const bump = sobelNormal(concrete, 1);
@@ -90,7 +105,7 @@ export class Stations {
 
     const byRail = new Map<number, Station[]>();
     for (const s of all) if (!s.underground) byRail.set(Math.round(s.rail), [...(byRail.get(Math.round(s.rail)) ?? []), s]);
-    for (const list of byRail.values()) this.instanced(this.shaded(list[0]), list, mats, this.group);
+    for (const list of byRail.values()) this.instanced(this.shaded(list[0], made.get(Math.round(list[0].rail))), list, mats, this.group);
 
     const under = all.filter((s) => s.underground);
     const lit = (m: Material, k: number) => {
@@ -111,8 +126,8 @@ export class Stations {
     void this.signs(all);
   }
 
-  private shaded(s: Station): StationGeometry {
-    const [key, geo] = stationModel(s);
+  private shaded(s: Station, made = stationModel(s)): StationGeometry {
+    const [key, geo] = made;
     for (const p of BAKED_PARTS) this.baked.shade(`${key}.${p}`, geo[p]);
     return geo;
   }
@@ -200,7 +215,9 @@ export class Stations {
     const [w, h] = [c.width / COLS, c.height / ROWS];
     const above: BufferGeometry[] = [];
     const under: BufferGeometry[] = [];
-    all.forEach((s, i) => {
+    const rest = pacer();
+    for (const [i, s] of all.entries()) {
+      await rest();
       const [col, row] = [i % COLS, Math.floor(i / COLS)];
       const one = makeStationSignTexture(s.name, s.nameTa, s.line.colour, s.stop);
       ctx.drawImage(one.image as HTMLCanvasElement, col * w, row * h, w, h);
@@ -209,7 +226,7 @@ export class Stations {
       const uv = g.getAttribute("uv");
       for (let k = 0; k < uv.count; k++) uv.setXY(k, (col + uv.getX(k)) / COLS, 1 - (row + 1 - uv.getY(k)) / ROWS);
       (s.underground ? under : above).push(g.applyMatrix4(place(s)));
-    });
+    }
     const tex = new CanvasTexture(c);
     tex.colorSpace = SRGBColorSpace;
     tex.anisotropy = 8;
