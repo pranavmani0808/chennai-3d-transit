@@ -7,12 +7,13 @@ import type { Engine } from "../scene.ts";
 import { BUS_TYPES, busType } from "../sim/bustype.ts";
 import { chennaiDay, type SimClock } from "../sim/clock.ts";
 import { Drive, readPaths } from "../sim/drive.ts";
+import type { Body } from "../sim/flow.ts";
 import { stationsOf, type FutureShow } from "../sim/future.ts";
 import type { Place } from "../sim/door.ts";
 import { toLonLat } from "../sim/geo.ts";
 import { LocalTrains, type LocalJson, type LocalStop, type LocalTrain, type RailJson, type TrainLook } from "../sim/local.ts";
 import type { Line, Network, Station } from "../sim/network.ts";
-import { Path, type Point } from "../sim/path.ts";
+import { Path, type Point, type Spot } from "../sim/path.ts";
 import { BUS as BY_BUS, type Journey } from "../sim/plan.ts";
 import type { LineTimetable, TrainState } from "../sim/timetable.ts";
 import { current, nameOf, onLang, tr } from "../ui/lang.ts";
@@ -23,14 +24,15 @@ import { arrivals, trainRow } from "../ui/arrivals.ts";
 import { keep } from "../ui/keep.ts";
 import { loadTransit } from "../ui/transit.ts";
 import { height, spot, width } from "../ui/page.ts";
-import { clockAt, minutes, morph, short, type Picked, type Ui } from "../ui/ui.ts";
+import { clockAt, minutes, morph, short, type Actions, type Picked, type Ui } from "../ui/ui.ts";
+import type { Game } from "./game.ts";
 import type { Models } from "./models.ts";
 import type { StopHere } from "./near.ts";
 import { RailPanel } from "./railpanel.ts";
 import { RidePanel, type Only, type Riding } from "./ride.ts";
 import { tiles } from "./tiles.ts";
 import { wayOf } from "./trip.ts";
-import { arrow, busSign, bothNames, disc, INK, MODELS_FROM, plate, SIGHTS, streetStyle } from "./style.ts";
+import { arrow, busSign, bothNames, disc, DUSTY, INK, LAND, MODELS_FROM, plate, SIGHTS, streetStyle } from "./style.ts";
 
 export interface StreetStart {
   net: Network;
@@ -43,6 +45,8 @@ export interface StreetStart {
   testing: boolean;
   picked: () => Picked;
   lines: Promise<CityLines | void>;
+  /** Its roads are drawn. */
+  up(): void;
 }
 
 /** Tambaram, Avadi and Ennore: the home view reaches the suburbs all round. */
@@ -56,8 +60,8 @@ const RAIL = "#6a4bbf";
 /** What the camera follows: a place, and the way it goes in degrees from north. */
 type Chase = () => { x: number; z: number; way: number } | null;
 const compass = (yaw: number) => 90 - (yaw * 180) / Math.PI;
-/** Kamarajar Salai going south, with the open beach on its left. */
-const ROAD = new Path([[8850, -620], [8760, -45]]);
+/** The left lane of Kamarajar Salai going south, with the open beach beside it. */
+const ROAD = new Path([[8852.6, -620.4], [8762.6, -45.4]]);
 /** One bus of each kind on it, in two rows, to compare. */
 const SHOWN = BUS_TYPES.map((t, i) => {
   const s = ROAD.spot(299 - (i % 4) * 22 - (i > 3 ? 7 : 0));
@@ -68,6 +72,8 @@ const SHOWN = BUS_TYPES.map((t, i) => {
 const ALONE = ROAD.spot(264);
 /** The map tiles number an OpenStreetMap way from here. */
 const OSM_WAY = 2 ** 45;
+/** How far the view leans over at most (degrees). */
+const PITCH = 74;
 /** Pictures farther apart than this (s) are too slow. */
 const SLOW = 1 / 28;
 /** One step down in sharpness. */
@@ -102,7 +108,7 @@ export interface StreetEngine extends Engine {
 }
 
 /** The street map of all Chennai, with the metro, buses and local trains on it, and the 3D trains and stations close by. */
-export async function startStreet({ net, tables, clock, ui, base, lite, testing, picked, lines }: StreetStart): Promise<StreetEngine> {
+export async function startStreet({ net, tables, clock, ui, base, lite, testing, picked, lines, up }: StreetStart): Promise<StreetEngine> {
   setWorkerUrl(new URL(workerUrl, location.href).href);
   const protocol = new Protocol();
   protocol.add(tiles);
@@ -113,7 +119,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
   let sharp = Math.min(devicePixelRatio, lite ? 1.5 : 2, Number(keep.get("sharp")) / LESS || 9);
   keep.set("sharp", String(sharp));
   const map = new MapLibre({
-    container: box, style: streetStyle(root, current()), bounds: HOME, fitBoundsOptions: { padding: room() }, maxBounds: BOUNDS, minZoom: 8, maxZoom: 22.5, maxPitch: 74,
+    container: box, style: streetStyle(root, current()), bounds: HOME, fitBoundsOptions: { padding: room() }, maxBounds: BOUNDS, minZoom: 8, maxZoom: 22.5, maxPitch: PITCH,
     // A click that slips a little is still a click, and doesn't stop the view from following.
     clickTolerance: 8,
     attributionControl: false, pixelRatio: sharp, canvasContextAttributes: { antialias: !lite, powerPreference: "high-performance" }, fadeDuration: lite ? 0 : 200,
@@ -128,7 +134,9 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
     for (const [id, colour] of SIGHTS) map.addImage(`sight-${id}`, disc(colour), { pixelRatio: 2 });
     map.addImage("sh", sh.image, sh);
   });
-  const places = fetch(`${base}street-places.json`).then((r) => r.json() as Promise<[string, string, number, number, number][]>);
+  /** The map with its roads comes first. What only adds to it waits, but not for long. */
+  const settled = Promise.race([new Promise((done) => map.once("load", done)), new Promise((done) => setTimeout(done, 5000))]).then(up);
+  const places = settled.then(() => fetch(`${base}street-places.json`)).then((r) => r.json() as Promise<[string, string, number, number, number][]>);
   await new Promise<void>((done, fail) => {
     // Our own lines can go on at once; the tiles fill in below them.
     map.once("style.load", () => done());
@@ -217,7 +225,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
     localNames = data.stations;
   });
   const get = <T>(file: string) => fetch(base + file).then((r) => r.json() as Promise<T>);
-  const railway = Promise.all([get<LocalJson>("local.json"), get<RailJson>("rail.json")]).then(([json, rail]) => ({ rail, locals: (locals = new LocalTrains(json, rail)) })).catch((e) => (console.warn(e), null));
+  const railway = settled.then(() => Promise.all([get<LocalJson>("local.json"), get<RailJson>("rail.json")]).then(([json, rail]) => ({ rail, locals: (locals = new LocalTrains(json, rail)) }))).catch((e) => (console.warn(e), null));
   let locals: LocalTrains | null = null;
   let localNames: CityLines["stations"] = [];
   const nameOfStop = (s: LocalStop) => {
@@ -323,6 +331,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
   });
   map.on("rotatestart", (e) => e.originalEvent && (turn = null));
   map.on("click", (e) => {
+    if (game) return;
     hush();
     const { x, y } = spot(e.originalEvent);
     let best = 26;
@@ -438,7 +447,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
     card.scrollTop = 0;
     youAt();
   };
-  const aboutHalt = (s: Omit<StopHere, "shelter"> & { shelter: number | null; sure?: number; at?: number }) => {
+  const aboutHalt = (s: Omit<StopHere, "shelter" | "yaw"> & { shelter: number | null; sure?: number; at?: number }) => {
     hush();
     const shelter = s.shelter === null ? "" : tr(["Shelter not on the map; a usual one is drawn", "No shelter", "Has a shelter"][s.shelter]);
     const more = s.buses.length - 24;
@@ -506,6 +515,8 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
   let free: Room | null = null;
   const NONE = { top: 0, left: 0, right: 0, bottom: 0 };
   const padding = () => {
+    // The bus stands low on the screen, with the road ahead above it.
+    if (game) return { ...NONE, top: Math.round(height() * 0.36), bottom: 90 };
     if (bus && free) return { left: free.x, top: Math.max(free.y, ...["#modes", "#ask"].map((id) => document.querySelector(id)!.getBoundingClientRect()).filter((r) => r.left < free!.x + free!.w && r.right > free!.x).map((r) => r.bottom)), right: Math.max(0, width() - free.x - free.w), bottom: Math.max(0, height() - free.y - free.h) };
     return { ...NONE, bottom: Math.min(Math.max(2 * lift, width() < 900 && ride.mode === "metro" ? 190 : width() < 900 && ride.mode === "rail" ? 230 : 0), height() * 0.6) };
   };
@@ -670,13 +681,22 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
 
   // MTC buses: the route along its roads, and its buses.
   const drive = new Drive();
+  let bodies = new Map<string, Body>();
   const known = new Map<string, Promise<Map<string, Path>>>();
   const pathsOf = (name: string) => {
     let p = known.get(name);
-    if (!p) known.set(name, (p = fetch(`${base}paths/${name.replace(/[^A-Za-z0-9]/g, "_")}.json`).then((r) => r.json()).then(readPaths).catch((e) => (known.delete(name), console.warn(e), new Map()))));
+    if (!p) known.set(name, (p = fetch(`${base}ways/${name.replace(/[^A-Za-z0-9]/g, "_")}.json`).then((r) => r.json()).then(readPaths).catch((e) => (known.delete(name), console.warn(e), new Map()))));
     return p;
   };
   let bus: BusShow | null = null;
+  const routeLayers = () => {
+    if (map.getSource("route")) return;
+    source("route", []);
+    source("route-stops", []);
+    map.addLayer({ id: "route-edge", type: "line", source: "route", layout: round, paint: { "line-color": "#ffffff", "line-width": grow(9, 5, 14, 8, 17, 14) } }, "metro-edge");
+    map.addLayer({ id: "route", type: "line", source: "route", layout: round, paint: { "line-color": BUS, "line-width": grow(9, 3, 14, 5, 17, 9), "line-opacity": grow(15, 1, 17, 0.6) } }, "metro-edge");
+    stops("route-stops", "stations-dots");
+  };
   /** Which route is drawn, and whether the view has gone down to one of its buses yet. */
   const shown = () => (bus?.kind ? [{ spot: ALONE, look: bus.kind }] : SHOWN);
   let drawn = { key: "", low: false };
@@ -704,6 +724,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
     showLines();
   };
   const buses = (b: BusShow | null, room?: Room) => {
+    if (game) return;
     if (!b) {
       if (!bus) return;
       clearTimeout(down);
@@ -723,13 +744,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
     // Its place on the screen is known only once it has been laid out.
     const placed = !!room && !free;
     if (room) free = room;
-    if (!map.getSource("route")) {
-      source("route", []);
-      source("route-stops", []);
-      map.addLayer({ id: "route-edge", type: "line", source: "route", layout: round, paint: { "line-color": "#ffffff", "line-width": grow(9, 5, 14, 8, 17, 14) } }, "metro-edge");
-      map.addLayer({ id: "route", type: "line", source: "route", layout: round, paint: { "line-color": BUS, "line-width": grow(9, 3, 14, 5, 17, 9), "line-opacity": grow(15, 1, 17, 0.6) } }, "metro-edge");
-      stops("route-stops", "stations-dots");
-    }
+    routeLayers();
     if (opened) {
       riding = null;
       ride.set("bus");
@@ -781,6 +796,57 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
         dive(busAt(b.picked), 18.6, 62, 40);
       }
     });
+  };
+
+  // The driving game: a mode of its own, whose code comes only when it is asked for.
+  let game: Game | null = null;
+  const hands = () => [map.dragPan, map.dragRotate, map.scrollZoom, map.touchZoomRotate, map.touchPitch, map.doubleClickZoom, map.boxZoom, map.keyboard];
+  /** From the road the city has its own colours and houses, and no names of its own on the map. */
+  const dressed = (yes: boolean) => {
+    show(["buildings", "houses", "one-way", "road-names", "road-numbers", "sights", "footways", "route-edge", "route"], !yes);
+    if (!yes) show(["sights"], named);
+    for (const id of ["ground", "land"]) map.setPaintProperty(id, id === "ground" ? "background-color" : "fill-color", yes ? "#cfc6b2" : LAND);
+    for (const [id, dust, was] of DUSTY) map.setPaintProperty(id, "fill-color", yes ? dust : was);
+    map.setMaxPitch(yes ? 80 : PITCH);
+  };
+  const driven = (): Body | null => {
+    if (!game) return null;
+    const { x, z, yaw } = game.spot;
+    return { x, z, y: models?.near?.height(x, z, yaw) ?? 0, yaw, v: game.v, length: 11.3, wide: 2.5 };
+  };
+  const play: NonNullable<Actions["play"]> = async ({ name, work, stops: list }, look, done) => {
+    const [{ Game, haltsOn }, paths] = await Promise.all([import("./game.ts"), pathsOf(name)]);
+    const path = paths.get(work);
+    // Without its road (the file did not come) it would drive through houses.
+    const halts = path ? haltsOn(list, path) : [];
+    if (!path || game || stopped || halts.length < 2) return;
+    clearTimeout(down);
+    hush();
+    release();
+    near(true);
+    drive.hear([], new Map(), 0);
+    routeLayers();
+    way = path.points;
+    showLines();
+    map.getSource<GeoJSONSource>("route")!.setData(all([lineOf(path.points.map(([x, z]) => toLonLat(x, z)))]));
+    map.getSource<GeoJSONSource>("route-stops")!.setData(all(list.map((s) => stop(s, { colour: BUS, ink: "#a02860", from: 9.5 }))));
+    game = new Game(name, look, path, halts, () => {
+      game?.stop();
+      game = bus = null;
+      models?.drive(null);
+      dressed(false);
+      release();
+      noRoute();
+      for (const id of ["route", "route-stops"]) map.getSource<GeoJSONSource>(id)!.setData(all([]));
+      drawn = { key: "", low: false };
+      for (const by of hands()) by.enable();
+      done();
+    });
+    for (const by of hands()) by.disable();
+    dressed(true);
+    dive(() => (game ? { x: game.spot.x, z: game.spot.z, way: compass(game.spot.yaw) } : null), width() < 900 ? 20.7 : 20.4, 78, 0);
+    // The view has to turn with the bus, whatever else is kept still.
+    turn = 0;
   };
 
   // A planned trip.
@@ -941,7 +1007,12 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
       if (train && !train.running) release();
       const trainsToo = on.rail && (!only || only === "rail");
       if (trainsToo || only === "rail") locals?.update(clock.time, chennaiDay());
-      if (!only || only === "bus") drive.step(dt, Date.now());
+      if (!only || only === "bus") drive.step(dt, Date.now(), (id) => { const b = close && bodies.get(id); return b ? models!.near!.room(b) : Infinity; });
+      if (game) {
+        const me = driven()!;
+        const here = close ? models!.near : null;
+        game.step(Math.min(dt, 0.1), { room: here?.room(me) ?? Infinity, light: here?.ahead(me) ?? null });
+      }
       if (chase && !map.isMoving()) {
         const s = chase();
         if (!s) release();
@@ -964,7 +1035,19 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
           halts = models!.near.changed;
           map.getSource<GeoJSONSource>("halts")!.setData(all(models!.near.stops.map((s) => dot(s.x, s.z, { name: s.name }))));
         }
-        models!.local = { trains: trainsToo ? (locals?.running ?? []) : [], route: bus?.name ?? "", way, buses: bus && !bus.name ? shown() : [...drive.buses.values()].map((b) => ({ spot: { ...b.spot, y: models!.near?.height(b.spot.x, b.spot.z, b.spot.yaw) ?? 0 }, look: b.type ?? "plain" })) };
+        const high = (s: Spot) => models!.near?.height(s.x, s.z, s.yaw) ?? 0;
+        const posing = !game && !!bus && !bus.name;
+        const me = driven();
+        const town = me && models!.drive(me);
+        if (town && game!.open) town.board(me.x, me.z);
+        const live = me ? [{ id: "me", v: me.v, spot: { ...game!.spot, y: me.y }, look: game!.look }] : posing ? [] : [...drive.buses].map(([id, b]) => ({ id, v: b.v, spot: { ...b.spot, y: high(b.spot) }, look: b.type ?? ("plain" as const) }));
+        bodies = new Map(live.map(({ id, v, spot }) => [id, { ...spot, v, length: 11.3, wide: 2.5 }]));
+        if (models!.near) {
+          models!.near.buses = [...bodies.values()];
+          // The buses to compare stand across the whole road.
+          models!.near.traffic = !!game || (traffic && !posing);
+        }
+        models!.local = { trains: trainsToo ? (locals?.running ?? []) : [], route: game?.name ?? bus?.name ?? "", way, buses: posing ? shown() : live };
         models!.step(dt);
         map.triggerRepaint();
       }
@@ -977,7 +1060,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
           ...(close || !trainsToo ? [] : (locals?.running ?? [])).map((t) => dot(t.spot.x, t.spot.z, { colour: RAIL, picked: false, local: true })),
           ...(only && only !== "metro" ? [] : running()).filter((t) => !close || !models!.metro || deep(t)).map((t) => dot(at(t).x, at(t).z, { colour: t.line.colour, picked: t === mine, local: false })),
         ]));
-        put("buses", all(bus && !bus.name ? (bus.kind ? [] : SHOWN).map((b) => dot(b.spot.x, b.spot.z, { name: tr(BUS_TYPES.find((t) => t.id === b.look)!.name), front: b.front, close: true })) : [...drive.buses.values()].map((b) => dot(b.spot.x, b.spot.z, { name: bus?.name ?? "", close }))));
+        put("buses", all(game ? [] : bus && !bus.name ? (bus.kind ? [] : SHOWN).map((b) => dot(b.spot.x, b.spot.z, { name: tr(BUS_TYPES.find((t) => t.id === b.look)!.name), front: b.front, close: true })) : [...drive.buses.values()].map((b) => dot(b.spot.x, b.spot.z, { name: bus?.name ?? "", close }))));
       }
     }
     ui.update(dt);
@@ -1035,6 +1118,7 @@ export async function startStreet({ net, tables, clock, ui, base, lite, testing,
       showLines();
     },
     future: setFuture,
+    play,
     lift: (px) => {
       if (px === lift) return;
       lift = px;

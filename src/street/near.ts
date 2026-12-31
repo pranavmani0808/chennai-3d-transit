@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, 
 import { wireMaterial } from "../render/trackside.ts";
 import { steps, type LocalStop, type RailJson, type Signal } from "../sim/local.ts";
 import type { Point } from "../sim/path.ts";
-import { Flow, signal, streetOf, type Street } from "../sim/flow.ts";
+import { Flow, signal, streetOf, type Body, type Street } from "../sim/flow.ts";
 import { Cars } from "./cars.ts";
 import type { Only } from "./ride.ts";
 import { WIRE } from "./trainmodel.ts";
@@ -37,6 +37,8 @@ interface TileJson {
 export interface StopHere {
   x: number;
   z: number;
+  /** The way its buses go. */
+  yaw: number;
   name: string;
   shelter: number;
   buses: string[];
@@ -229,7 +231,7 @@ interface Square {
   group: Group;
   stops: StopHere[];
   poles: Mesh | null;
-  streets: Street[];
+  roads: Street[];
   posts: Post[];
 }
 
@@ -342,6 +344,21 @@ export class Near {
     this.cars = new Cars(most);
     this.group.add(this.rails, this.bulbs, this.cars.group);
     void fetch(`${base}near/index.json`).then((r) => r.json()).then((j: { unit: number; tile: number; tiles: string[] }) => (this.index = { ...j, tiles: new Set(j.tiles) })).catch((e) => console.warn(e));
+  }
+
+  /** Live buses, for the traffic to keep clear of. */
+  set buses(all: Body[]) {
+    this.flow.buses = all;
+  }
+
+  /** Metres that a bus can go on before it comes up to a car. */
+  room(bus: Body): number {
+    return this.group.visible && this.cars.group.visible ? this.flow.room(bus) : Infinity;
+  }
+
+  /** The signal ahead of a bus. */
+  ahead(bus: Body): ReturnType<Flow["light"]> {
+    return this.flow.light(bus);
   }
 
   /** `focus` is what the view looks at. */
@@ -592,9 +609,9 @@ export class Near {
       .then((r) => r.json())
       .then((t: TileJson) => {
         this.later.push(() => {
-          const square = this.streets(t);
+          const square = this.square(t);
           this.tiles.set(k, square);
-          this.flow.add(k, square.streets);
+          this.flow.add(k, square.roads);
           this.gather();
         });
       })
@@ -606,7 +623,7 @@ export class Near {
     let [best, y] = [12, 0];
     const [ux, uz] = [Math.cos(yaw), -Math.sin(yaw)];
     for (const t of this.tiles.values())
-      for (const { p, at, one, box } of t?.streets ?? []) {
+      for (const { p, at, one, box } of t?.roads ?? []) {
         if (x < box[0] - 12 || x > box[2] + 12 || z < box[1] - 12 || z > box[3] + 12) continue;
         for (let i = 1; i < p.length; i++) {
           const [a, b] = [p[i - 1], p[i]];
@@ -621,12 +638,24 @@ export class Near {
     return y;
   }
 
+  /** All roads that are loaded. */
+  streets: Street[] = [];
+
+  /** Is this on a road, or closer to its edge than `room`? */
+  onRoad(x: number, z: number, room: number): boolean {
+    return this.streets.some(({ p, half, box }) => {
+      const wide = half + room;
+      return x > box[0] - wide && x < box[2] + wide && z > box[1] - wide && z < box[3] + wide && p.some((q, i) => i && away(x, z, p[i - 1], q) < wide);
+    });
+  }
+
   private gather(): void {
+    this.streets = [...this.tiles.values()].flatMap((t) => t?.roads ?? []);
     this.stops = [...this.tiles.values()].flatMap((t) => t?.stops ?? []);
     this.changed++;
   }
 
-  private streets(t: TileJson): Square {
+  private square(t: TileJson): Square {
     const [group, solid, kerb] = [new Group(), new Shape(), new Shape()];
     const [pos, road, ends, index]: number[][] = [[], [], [], []];
     const [slab, streets]: [Shape, Street[]] = [new Shape(), []];
@@ -714,7 +743,7 @@ export class Near {
       group.add(body);
     }
     this.group.add(group);
-    return { group, streets, posts, poles, stops: t.stops.map(([x, z, , name, shelter, buses]) => ({ x, z, name, shelter, buses })) };
+    return { group, roads: streets, posts, poles, stops: t.stops.map(([x, z, yaw, name, shelter, buses]) => ({ x, z, yaw, name, shelter, buses })) };
   }
 
   /** Signals close by: red behind a train, then one yellow, two yellows and green. */

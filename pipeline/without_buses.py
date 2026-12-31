@@ -38,7 +38,7 @@ def main(data):
     write("stops.json", {"buses": [], "stops": [s for s in read("stops.json")["stops"] if s[3] == 2]})
     for f in (data / "near").glob("*_*.json"):
         write(f"near/{f.name}", {**read(f"near/{f.name}"), "stops": []})
-    shutil.rmtree(data / "paths", ignore_errors=True)
+    shutil.rmtree(data / "ways", ignore_errors=True)
     print(f"{len(routes)} train runs and {len(stops)} stations left in transit.json; no buses")
 
 

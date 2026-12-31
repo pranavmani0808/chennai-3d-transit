@@ -13,7 +13,8 @@ import type { Planner, StopAt } from "./door.ts";
 import type { Quality } from "../render/env.ts";
 import { current, nameIn, nameOf, onLang, say, setLang, tr, type Lang } from "./lang.ts";
 import type { LinesOn } from "./lines.ts";
-import { drawNetwork, type Hit, type LocalPaths, type PlanShow } from "./map.ts";
+import { drawNetwork, type BusShow, type Hit, type LocalPaths, type PlanShow } from "./map.ts";
+import type { BusType } from "../sim/bustype.ts";
 import { boxOf, height, spot, width } from "./page.ts";
 import { keep } from "./keep.ts";
 import { LastTrain } from "./last.ts";
@@ -59,6 +60,8 @@ export interface Actions {
   future(show: FutureShow | null): void;
   /** Show the trip planner's map in the part of the screen its panel leaves free, or put the usual map back. */
   plan(show: PlanShow | null, free?: Room): void;
+  /** Drive a bus of this kind along its route, on the street map. `done` is called at the end of it. */
+  play?(route: Pick<BusShow, "name" | "work" | "stops">, look: BusType, done: () => void): Promise<void>;
   /** Remember the language chosen. */
   lang(l: Lang): void;
   /** Change between the 3D city, the street map and the simple map. */
@@ -541,6 +544,7 @@ export class Ui {
         clockAt,
         open,
         part: (p) => this.openTab("bus", p),
+        drive: (route, look) => void this.act.play?.(route, look, () => void this.openBuses(document.body.dataset.part)).catch((e) => console.error(e)),
         draw: (show, fit) => open() && this.act.plan(show, fit ? this.planRoom() : undefined),
       }));
     }
@@ -781,6 +785,22 @@ export class Ui {
     $("#chip-3d").hidden = on;
     $("#chip").hidden = !on && !(document.body.classList.contains("simple") && this.notice);
     if (!on && this.notice === busy) $("#chip").hidden = true;
+  }
+
+  /** Without internet, what was opened before still works. */
+  offline(on: boolean): void {
+    const say = "No internet. The saved map and timetables still work. Live buses don't.";
+    if (on) this.notice = say;
+    else if (this.notice === say) this.notice = "";
+    $("#chip-say").textContent = tr(this.notice);
+    $("#chip-3d").hidden = false;
+    $("#chip").hidden = !this.notice;
+  }
+
+  /** It takes long, perhaps because a download hangs: a fresh start keeps what has come already. */
+  stuck(): void {
+    $("#chip-say").textContent = tr("The connection is slow. You can wait, or try again.");
+    $("#chip-3d").hidden = false;
   }
 
   progress(p: number): void {

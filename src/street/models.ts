@@ -1,5 +1,5 @@
 import type { CustomLayerInterface, Map as MapLibre } from "maplibre-gl";
-import { ACESFilmicToneMapping, DirectionalLight, Group, HemisphereLight, Matrix4, type Mesh, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from "three";
+import { ACESFilmicToneMapping, DirectionalLight, Group, HemisphereLight, Matrix4, type Mesh, PerspectiveCamera, Scene, ShaderChunk, Vector3, WebGLRenderer } from "three";
 import { Baked } from "../render/baked.ts";
 import { createEnv } from "../render/env.ts";
 import { loadEntrances, Stations } from "../render/stations.ts";
@@ -15,7 +15,11 @@ import { Crowds, horizon } from "./crowd.ts";
 import { Fleet, type BusHere } from "./fleet.ts";
 import { Near } from "./near.ts";
 import type { Only } from "./ride.ts";
+import type { Town } from "./town.ts";
 import { MODELS_FROM } from "./style.ts";
+
+// This camera only stands somewhere and does not turn (see render), so haze goes by the distance and not by the depth.
+ShaderChunk.fog_vertex = ShaderChunk.fog_vertex.replace("- mvPosition.z", "length(mvPosition.xyz)");
 
 const EARTH = 6_371_008.8;
 const RAD = Math.PI / 180;
@@ -37,6 +41,8 @@ export interface Models extends CustomLayerInterface {
   local: { trains: LocalTrain[]; buses: BusHere[]; route: string; way: Point[] | null };
   /** Tracks, stations, roads and bus stops close by. */
   near: Near | null;
+  /** The city as it looks from the road, for a drive: what the view follows, or none. */
+  drive(bus: { x: number; y: number; z: number } | null): Town | null;
 }
 
 /** The 3D viaducts, stations and trains of the city view, drawn by three.js inside the street map. */
@@ -142,7 +148,7 @@ export async function loadModels(base: string, net: Network, tables: LineTimetab
       const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]);
       // Only close to the view; elsewhere no road is loaded.
-      const n = Math.hypot(a[0] - env.focus.x, a[1] - env.focus.z) < 3000 + long ? Math.ceil(long / 15) : 1;
+      const n = Math.hypot(a[0] - env.focus.x, a[1] - env.focus.z) < 1500 + long ? Math.ceil(long / 15) : 1;
       for (let k = 0; k < n; k++) {
         const [x, z] = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n];
         line.push([x, z, near.height(x, z, yaw)]);
@@ -152,6 +158,10 @@ export async function loadModels(base: string, net: Network, tables: LineTimetab
     made = { way, at: near.changed, line };
     return line;
   };
+  /** Its code comes with the first drive. */
+  let town: Town | null = null;
+  let bus: { x: number; y: number; z: number } | null = null;
+  let asked = false;
   const models: Models = {
     id: "models",
     type: "custom",
@@ -172,6 +182,17 @@ export async function loadModels(base: string, net: Network, tables: LineTimetab
     near,
     get metro() {
       return !!metro;
+    },
+    drive(at) {
+      bus = at;
+      if (!bus) {
+        town?.stop();
+        town = null;
+      } else if (!town && !asked && near) {
+        asked = true;
+        void import("./town.ts").then(({ Town }) => bus && (town = new Town(scene, near, lite))).catch((e) => console.warn(e)).finally(() => (asked = false));
+      }
+      return town;
     },
     show(mode) {
       only = mode;
@@ -220,8 +241,9 @@ export async function loadModels(base: string, net: Network, tables: LineTimetab
       // The map draws the lines itself, so the thick coloured ones stay hidden.
       env.range = Math.min(far, 1200);
       if (hasMetro()) metro?.update(eye, horizon(eye.y, pitch, fov, canvas.clientWidth / canvas.clientHeight));
+      if (bus) town?.update(bus, eye);
       fleet.route = models.local.route;
-      fleet.follow(raised(models.local.way));
+      fleet.follow(raised(models.local.way), !!bus);
       fleet.update(models.local.trains, models.local.buses, eye, perPixel);
       // World metres to the map's own square, exact at the middle of the view, where a metre has the size it has on this map.
       const [lon0, lat0] = toLonLat(0, 0);

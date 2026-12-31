@@ -27,6 +27,8 @@ HIGH, GRADE = 8.5, 0.02
 # A row of bridges at least this long is a viaduct; shorter ones cross a canal or a road.
 VIADUCT = 700
 LANES = {"motorway": (3, 4), "trunk": (3, 4), "primary": (2, 2), "secondary": (2, 2), "tertiary": (2, 2)}
+# Half the width of the small streets that some buses use (m).
+SMALL = {"service": 2.7, "living_street": 2.7, "residential": 3, "road": 3, "unclassified": 3.2, "busway": 3.7}
 LANE = 3.3
 # Greater roads are drawn over lesser ones, and slip roads (0) under them all.
 # Nobody publishes how high the flyovers are. This leaves room for a lorry under each, and climbs as such ramps usually do.
@@ -456,7 +458,20 @@ def shaped(ways):
         pts, ids = line_of(e), e["nodes"]
         if t.get("oneway") == "-1":
             pts, ids = pts[::-1], ids[::-1]
-        out.append({"pts": pts, "ids": ids, "rank": RANK.get(t["highway"], 0), "median": 0, "lanes": lanes, "one": int(one), "level": max(0, int(t.get("layer", "1")) if t.get("layer", "1").lstrip("-").isdigit() else 1) if t.get("bridge", "no") != "no" else 0, "half": max(2.6, lanes * LANE / 2 + 0.4), "name": t.get("name", ""), "sure": sure})
+        out.append({"pts": pts, "ids": ids, "rank": RANK.get(t["highway"], 0), "median": 0, "lanes": lanes, "one": int(one), "level": max(0, int(t.get("layer", "1")) if t.get("layer", "1").lstrip("-").isdigit() else 1) if t.get("bridge", "no") != "no" else 0, "half": max(2.6, lanes * LANE / 2 + 0.4) if sure or t["highway"] not in SMALL else SMALL[t["highway"]], "kind": t["highway"], "way": e["id"], "name": t.get("name", ""), "sure": sure})
+    return out
+
+
+def ramps():
+    return [e for e in elements("junctions") if e["type"] == "way" and e["tags"].get("tunnel") != "yes"]
+
+
+def lanes(ways, chosen):
+    """The small streets that are chosen. They were fetched later than the greater roads, so where they meet they take those roads' points."""
+    at = {n: p for r in ways for n, p in zip(r["ids"], r["pts"])}
+    out = shaped([e for e in elements("minor") if chosen(e)])
+    for r in out:
+        r["pts"] = [at.get(n, p) for n, p in zip(r["ids"], r["pts"])]
     return out
 
 
@@ -718,6 +733,28 @@ def roads():
     return out, lines, tree
 
 
+def passing(transit):
+    """The lines that buses drive past each stop."""
+    out, files = defaultdict(list), {}
+    for kind, name, seq, _, _, works, *_ in transit["routes"]:
+        if kind:
+            continue
+        if name not in files:
+            rows = json.loads((OUT / "ways" / f"{re.sub(r'[^A-Za-z0-9]', '_', name)}.json").read_text())
+            files[name] = {}
+            for w, row in rows.items():
+                x, z, pts = 0, 0, []
+                for dx, dz in zip(row[::2], row[1::2]):
+                    x, z = x + dx, z + dz
+                    pts.append((x / 2, z / 2))
+                files[name][w] = LineString(pts)
+        at = 0
+        for step in seq:
+            at += step
+            out[at] += [files[name][w] for w in works if w in files[name]]
+    return out
+
+
 def halts_by_road(ways, lines, tree):
     """Bus stops moved to the left edge of their road, and what the map knows about them."""
     transit = json.loads((OUT / "transit.json").read_text())
@@ -736,27 +773,34 @@ def halts_by_road(ways, lines, tree):
             serving[at].add(name)
         for a, b in zip(row, row[1:]):
             after.setdefault(a, b)
-    out, moved = [], 0
+    out, moved, driven = [], 0, passing(transit)
     for i in serving:
         _, x, z, *_ = transit["stops"][i]
         x, z = checked["stops"][str(i)][1] or (x, z)
         p = Point(x, z)
-        near = [(lines[k].distance(p), k) for k in tree.query(p.buffer(38)) if not ways[k]["level"]]
+        # On the side where most of its buses drive.
+        here = defaultdict(list)
+        for l in driven[i]:
+            far = l.distance(p)
+            if far < 60:
+                at = l.project(p)
+                a, b = l.interpolate(max(0, at - 2)), l.interpolate(min(l.length, at + 2))
+                here[round(math.atan2(-(b.y - a.y), b.x - a.x) / (math.pi / 4)) % 8].append((far, at, l, math.atan2(-(b.y - a.y), b.x - a.x)))
         flag = 0
-        if near and min(near)[0] < 35:
-            _, k = min(near)
-            l, r = lines[k], ways[k]
-            at = l.project(p)
-            a, b = l.interpolate(max(0, at - 1)), l.interpolate(min(l.length, at + 1))
-            long = math.hypot(b.x - a.x, b.y - a.y) or 1
-            ux, uz = (b.x - a.x) / long, (b.y - a.y) / long
-            if not r["one"]:
-                nxt = transit["stops"][after[i]] if i in after else None
-                # Towards the next stop, keeping left.
-                if nxt and (nxt[1] - x) * ux + (nxt[2] - z) * uz < 0:
-                    ux, uz = -ux, -uz
-            m, off = l.interpolate(at), r["half"] + 1.7
-            x, z = m.x + uz * off, m.y - ux * off
+        if here:
+            _, at, l, yaw = min(max(here.values(), key=lambda v: (len(v), -min(o[0] for o in v))), key=lambda v: v[0])
+            m = l.interpolate(at)
+            ux, uz = math.cos(yaw), -math.sin(yaw)
+            # The road there: the nearest one that goes the same way.
+            best, half, off = 9, 3.2, 1.2
+            for k in tree.query(m.buffer(12)):
+                d = lines[k].project(m)
+                c, e = lines[k].interpolate(max(0, d - 1)), lines[k].interpolate(d + 1)
+                same = ((e.x - c.x) * ux + (e.y - c.y) * uz) / (math.dist((c.x, c.y), (e.x, e.y)) or 1)
+                gap = lines[k].distance(m)
+                if (same if ways[k]["one"] else abs(same)) > 0.8 and gap < best:
+                    best, half, off = gap, ways[k]["half"], gap
+            x, z = m.x + uz * (half - off + 1.7), m.y - ux * (half - off + 1.7)
             moved += 1
         elif i in after:
             n = transit["stops"][after[i]]
@@ -771,7 +815,7 @@ def halts_by_road(ways, lines, tree):
         elif tags == "no":
             flag = 1
         out.append((x, z, math.atan2(-uz, ux), i, flag))
-    print(f"  {len(out)} bus stops, {moved} beside a main road; shelter: {sum(o[4] == 2 for o in out)} yes, {sum(o[4] == 1 for o in out)} no, the rest not known")
+    print(f"  {len(out)} bus stops, {moved} beside the way of their buses; shelter: {sum(o[4] == 2 for o in out)} yes, {sum(o[4] == 1 for o in out)} no, the rest not known")
     order = lambda n: (int(re.match(r"\d*", n)[0] or 9999), n)
     buses = {i: sorted(s, key=order) for i, s in serving.items()}
     # All of them in one small list too, for the map to show from higher up. 0 is on MTC's list only, 1 is confirmed by another source, 2 is on the map only.
@@ -780,6 +824,10 @@ def halts_by_road(ways, lines, tree):
     rows = [[transit["stops"][i][0], round(x), round(z), int(checked["stops"][str(i)][0] != "unsure"), [at[n] for n in buses[i]], i] for x, z, _, i, _ in out]
     rows += [[n, x, z, 2, []] for n, x, z in checked["added"]]
     (OUT / "stops.json").write_text(json.dumps({"buses": names, "stops": rows}, ensure_ascii=False, separators=(",", ":")))
+    # The planner and the driving game use the same places as the signs.
+    for x, z, _, i, _ in out:
+        transit["stops"][i][1:3] = round(x), round(z)
+    (OUT / "transit.json").write_text(json.dumps(transit, ensure_ascii=False, separators=(",", ":")))
     print(f"  stops.json: {len(rows)}, {(OUT / 'stops.json').stat().st_size // 1024} KB")
     return out, lambda i: transit["stops"][i][0], buses
 
@@ -830,10 +878,15 @@ def main():
     (OUT / "rail.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     print(f"rail.json {(OUT / 'rail.json').stat().st_size // 1024} KB; {len(real)} platforms on the map, {len(usual)} usual ones; {len({p[0] for p in platforms if p[1]})} stations with real ones, {len({p[0] for p in platforms})} of {len(stations)} with any")
 
-    ways, wl, wt = roads()
-    stops, transit_name, buses = halts_by_road(ways, wl, wt)
-    ramps = shaped([e for e in elements("junctions") if e["type"] == "way" and e["tags"].get("tunnel") != "yes"])
-    drawn = pieces(ways + ramps)
+    ways, *_ = roads()
+    # The small streets that buses use are drawn too.
+    used = set(json.loads((CACHE / "minor/used.json").read_text()))
+    slips = shaped(ramps())
+    small = lanes(ways + slips, lambda e: e["id"] in used)
+    everything = ways + slips + small
+    every = [LineString(r["pts"]) for r in everything]
+    stops, transit_name, buses = halts_by_road(everything, every, STRtree(every))
+    drawn = pieces(ways + slips + small)
     tracks = [LineString([rails.at[n] for n in ids]) for ids, _ in rails.ways if len(ids) > 1 and max(rails.y(n) for n in ids) < 2]
     raised(drawn, tracks)
     drawn.sort(key=lambda r: (max(p[2] for p in r["pts"]), r["rank"]))
@@ -871,7 +924,7 @@ def main():
         size.append(len(text))
         (out / f"{x}_{z}.json").write_text(text)
     (out / "index.json").write_text(json.dumps({"unit": UNIT, "tile": TILE, "tiles": [f"{x}_{z}" for x, z in tiles]}, separators=(",", ":")))
-    print(f"{len(tiles)} squares, {sum(size) // 1024} KB, the largest {max(size) // 1024} KB; lanes known for {sum(r['sure'] for r in ways)} of {len(ways)} roads; {len(ramps)} slip roads, {len(drawn)} pieces, {sum(m[5] for m in spots)} signals, {sum(not m[5] for m in spots)} crossings, {len(posts)} pillars")
+    print(f"{len(tiles)} squares, {sum(size) // 1024} KB, the largest {max(size) // 1024} KB; lanes known for {sum(r['sure'] for r in ways)} of {len(ways)} roads; {len(slips)} slip roads, {len(small)} small streets, {len(drawn)} pieces, {sum(m[5] for m in spots)} signals, {sum(not m[5] for m in spots)} crossings, {len(posts)} pillars")
 
 
 if __name__ == "__main__":

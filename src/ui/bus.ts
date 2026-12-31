@@ -7,7 +7,7 @@ import type { Route, Transit } from "../sim/plan.ts";
 import type { LineTimetable } from "../sim/timetable.ts";
 import { field, PlaceBox } from "./door.ts";
 import { nameOf, tr } from "./lang.ts";
-import type { PlanShow } from "./map.ts";
+import type { BusShow, PlanShow } from "./map.ts";
 import { loadTransit, type Loaded } from "./transit.ts";
 import { morph } from "./ui.ts";
 
@@ -30,6 +30,8 @@ export interface Shows {
   open(): boolean;
   /** The panel changed by itself to another of its parts. */
   part(name: BusPart): void;
+  /** Drive this route in the game. */
+  drive(route: Pick<BusShow, "name" | "work" | "stops">, look: BusType): void;
   /** Show this on the map, and fit it to the screen if asked. */
   draw(show: PlanShow, fit: boolean): void;
 }
@@ -134,7 +136,8 @@ export class Buses {
       } else if (bus === "stop") {
         this.picked = null;
         this.draw(true);
-      } else if (bus) this.track(bus);
+      } else if (bus === "drive") this.drive();
+      else if (bus) this.track(bus);
     };
     this.$("#bus-way").onchange = () => {
       this.trip = ["#fare-from", "#fare-to"].map((id) => Number(this.$<HTMLSelectElement>(id).value)) as [number, number];
@@ -169,6 +172,18 @@ export class Buses {
     if (this.part && this.part !== "track") this.on.part((this.part = "track"));
     this.draw(true);
     document.querySelector("#bus")!.scrollTop = 0;
+  }
+
+  /** The route that is open, or a well-known one, in the game. */
+  private drive(): void {
+    const name = this.name || (this.all.has("21G") ? "21G" : this.busy[0]);
+    const way = this.name ? this.ways[this.way] : waysOf(this.transit, this.all.get(name)!)[0];
+    this.on.drive({ name, work: this.runOf(way)?.works[0] ?? "", stops: way.stops }, this.kind && this.kind !== "depots" ? this.kind : "deluxe");
+  }
+
+  /** The variant that stops just where this way does. */
+  private runOf(way: Way): Route | undefined {
+    return way.routes.find((r) => r.stops.length === way.stops.length && r.stops.every((s, i) => this.transit.stops[s] === way.stops[i]));
   }
 
   private $<T extends HTMLElement>(sel: string): T {
@@ -233,7 +248,7 @@ export class Buses {
     const focus = tracked ? [tracked.bus, ...(tracked.spot?.stops.slice(tracked.spot.next, tracked.spot.next + 3) ?? [])] : stops.length ? stops : this.base.areas;
     const run = (r: Route) => r.arrive[r.arrive.length - 1];
     // The variant whose stops are listed.
-    const shown = tracked?.spot?.route ?? way?.routes.find((r) => r.stops.length === way.stops.length && r.stops.every((s, i) => this.transit.stops[s] === way.stops[i]));
+    const shown = tracked?.spot?.route ?? (way && this.runOf(way));
     const bus = { stops, name, work: shown?.works[0] ?? "", live: live.map((l) => ({ ...l.bus, run: l.spot ? run(l.spot.route) : 0 })), read: this.read, kind: this.kind === "depots" || (part && part !== "types") ? null : this.kind, picked: this.picked, focus };
     this.on.draw({ ...this.base, from: null, to: null, journey: null, bus }, fit);
   }
@@ -258,6 +273,7 @@ export class Buses {
       ${part === "fare" ? this.fareHtml(way) : ""}
       ${part === "find" || part === "fare" ? "" : `<p class="kind" role="status">${status}${this.live && this.failed ? ` ${tr("Live buses could not load. Trying again.")}` : ""}</p>
       <div class="live">${buses.map(({ bus, spot }) => `<button type="button" data-key="${h(bus.id)}" data-bus="${h(bus.id)}"><b>${tr("Next stop {s}", { s: h(nameOf(spot!.stops[spot!.next])) })}</b><span>${board(busType(bus))} ${[...extras(bus), this.seen(bus)].join(" · ")}</span></button>`).join("")}</div>`}
+      ${part === "find" ? `<button type="button" class="play" data-bus="drive">${tr("Drive this bus")}</button>` : ""}
       ${part === "track" || part === "fare" ? "" : `<p class="kind">${tr("{n} stops, with the next bus by the timetable", { n: way.stops.length })}</p>
       <ol class="stops" style="--c:#ff8fc0">${way.stops.map((s, i) => `<li><span>${h(nameOf(s))}</span><b>${times[i] < Infinity ? this.on.clockAt(times[i]) : ""}</b></li>`).join("")}</ol>`}
       ${part === "find" || part === "fare" ? "" : this.note()}`;
@@ -294,7 +310,7 @@ export class Buses {
     const { part } = this;
     if (part && part !== "types" && part !== "depots") return "";
     const open = part === "depots" || (!part && this.kind === "depots");
-    return `${part === "depots" ? "" : `${part ? "" : `<h3 class="kinds">${tr("Kinds of MTC bus")}</h3>`}
+    return `${part === "types" && this.choices.length ? `<button type="button" class="play" data-bus="drive">${tr("Drive a bus")}</button>` : ""}${part === "depots" ? "" : `${part ? "" : `<h3 class="kinds">${tr("Kinds of MTC bus")}</h3>`}
       <div class="live">${BUS_TYPES.map((t) => `<button type="button" data-kind="${t.id}" aria-expanded="${t.id === this.kind}"><span>${board(t.id)} ${tr("₹{a} to ₹{b}", { a: t.fare[0], b: t.fare[1] })} · ${tr("{n} services", { n: count(t.services) })}</span>${t.id === this.kind ? `<span>${tr(t.about)}${t.free ? ` ${tr("Free for women and transgender passengers.")}` : ""}${t.unsure ? ` ${tr("The colour of the real bus may differ.")}` : ""}</span>` : ""}</button>`).join("")}
       <button type="button" data-kind="depots" aria-expanded="${open}"${part ? " hidden" : ""}><span><b>${tr("{n} depots", { n: DEPOTS.length })}</b> ${tr("{a} buses for {b} services a day", { a: total(2), b: total(3) })}</span></button></div>`}
       ${part === "depots" ? `<p><b>${tr("{n} depots", { n: DEPOTS.length })}</b> ${tr("{a} buses for {b} services a day", { a: total(2), b: total(3) })}</p>` : ""}

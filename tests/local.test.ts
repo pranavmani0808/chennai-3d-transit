@@ -12,7 +12,7 @@ const json = (name: string) => JSON.parse(readFileSync(new URL(`../public/data/$
 const rail = json("rail.json") as RailJson;
 const trains = new LocalTrains(json("local.json") as LocalJson, rail);
 /** Copies of this project shared without MTC's bus timetable (see pipeline/without_buses.py) have nothing to check here. */
-const noBuses = !existsSync(new URL("../public/data/paths", import.meta.url));
+const noBuses = !existsSync(new URL("../public/data/ways", import.meta.url));
 
 test("local trains run by day and rest by night", () => {
   trains.update(9 * 3600, 2);
@@ -98,7 +98,7 @@ test("a live bus drives on along its road between reports, and never backwards",
 
 test("every bus number has its paths along the roads", { skip: noBuses }, () => {
   const transit = json("transit.json") as { routes: [number, string, number[], number[], unknown, string[]][] };
-  const paths = readPaths(json("paths/21G.json"));
+  const paths = readPaths(json("ways/21G.json"));
   const works = transit.routes.filter((r) => r[0] === 0 && r[1] === "21G").flatMap((r) => r[5]);
   assert.ok(works.some((w) => paths.get(w)!.length > 15_000));
 });

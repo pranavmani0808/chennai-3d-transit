@@ -4,7 +4,9 @@ import type { Lang } from "../ui/lang.ts";
 export const INK = "#2a3440";
 /** The 3D parts show from this zoom. */
 export const MODELS_FROM = 14.5;
-const LAND = "#f4f3ef";
+export const LAND = "#f4f3ef";
+/** Pale grounds that would shine like snow from the road: their colour there, and on the map. */
+export const DUSTY: [id: string, dust: string, map: string][] = [["works", "#c6bfb1", "#ecebf0"], ["learn", "#c9c3a9", "#ebe6f3"], ["care", "#cbbfaf", "#f6e2e2"]];
 const HALO = "#ffffff";
 const FONT = ["Noto Sans"];
 const BOLD = ["Noto Sans Bold"];
@@ -96,12 +98,12 @@ export function streetStyle(base: string, lang: Lang): StyleSpecification {
       { id: "ground", type: "background", paint: { "background-color": LAND } },
       { id: "land", type: "fill", source: "map", "source-layer": "earth", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": LAND } },
       area("fields", "#e3efd9", ["farmland", "farmyard", "orchard", "meadow", "scrub", "grassland"]),
-      area("works", "#ecebf0", ["industrial", "commercial", "railway", "military", "aerodrome", "airfield"]),
+      area("works", DUSTY[0][2], ["industrial", "commercial", "railway", "military", "aerodrome", "airfield"]),
       area("green", "#cbe6c3", ["park", "garden", "wood", "forest", "grass", "golf_course", "national_park", "nature_reserve", "zoo", "recreation_ground", "village_green", "cemetery"]),
       area("wet", "#cfe6dc", ["wetland"]),
       area("sand", "#f3e6c4", ["beach", "sand"]),
-      area("learn", "#ebe6f3", ["college", "university", "school"], 12),
-      area("care", "#f6e2e2", ["hospital"], 12),
+      area("learn", DUSTY[1][2], ["college", "university", "school"], 12),
+      area("care", DUSTY[2][2], ["hospital"], 12),
       area("play", "#bfe0b8", ["pitch", "stadium", "playground"], 13),
       { id: "water", type: "fill", source: "map", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#a5d5e8" } },
       { id: "rivers", type: "line", source: "map", "source-layer": "water", minzoom: 9, filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#a5d5e8", "line-width": grow(9, 0.6, 14, 2.5, 17, 8) } },

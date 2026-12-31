@@ -44,7 +44,7 @@ body:not(.simple, [data-tab="plan"], [data-tab="bus"]) #simple { visibility: hid
 #ride p { font-size: 14px; } #ride .note { font-size: 12px; } #ride .acts { display: grid; gap: 6px; flex: none; margin: 0; } #ride button { min-height: 40px; }
 /* The sky, where a low view looks past the edge of the map. */
 #street { background: linear-gradient(#a9cdea, #e8f1f6 40%); }
-#ride dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 4px 0; font-size: 14px; } #ride dt { color: var(--dim); } #ride dd { margin: 0; display: flex; justify-content: space-between; gap: 8px; } #ride dd b { min-width: 0; text-align: left; } #ride dd span { flex: none; }
+#ride dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 4px 0; font-size: 14px; } #ride dt { color: var(--dim); } #ride dd { margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 8px; } #ride dd b { text-align: left; } #ride dd span { flex: none; margin-left: auto; }
 /* The station whose card is open. */
 #you-at { position: fixed; z-index: 2; display: none; left: 404px; top: 82px; width: 480px; max-width: calc(100% - 404px - var(--gap)); margin: 0; padding: 9px 12px; text-align: center; font-size: 16px; font-weight: 700; }
 .street[data-tab="none"]:not(.inside):has(#card:not([hidden])) #you-at:not([hidden]) { display: block; }
@@ -147,6 +147,8 @@ h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 h1, #clock { white-space: nowrap; }
 #clock { text-align: right; font-variant-numeric: tabular-nums; }
 /* Beside the train count, so the word "Paused" has room next to the time. */
+/* The device's own Tamil letters do for this one word, so that the Tamil font does not hold up the map. */
+:lang(en) #lang { font-family: system-ui, sans-serif; }
 #lang { grid-column: 3; grid-row: 2; align-self: center; min-height: 32px; padding: 0 9px; font-size: 13px; }
 #mode { color: var(--accent); font-weight: 600; }
 #count { grid-column: 1 / 3; color: var(--dim); }
@@ -246,7 +248,7 @@ details button { width: 100%; margin: 8px 0 10px; }
 .stops li::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 4px; background: var(--c); }
 .stops li:first-child::before { top: 50%; } .stops li:last-child::before { bottom: 50%; }
 .stops li::after { content: ""; position: absolute; left: 2px; top: calc(50% - 5px); width: 10px; height: 10px; border-radius: 50%; background: #eef2f6; border: 2px solid var(--c); box-sizing: border-box; }
-.stops span { flex: 1; min-width: 0; } .stops i { font-style: normal; color: var(--dim); font-size: 13px; white-space: nowrap; } .stops b { font-weight: 600; white-space: nowrap; }
+.stops span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .stops i { font-style: normal; color: var(--dim); font-size: 13px; white-space: nowrap; } .stops b { font-weight: 600; white-space: nowrap; }
 .stops .past, .stops .skip { color: var(--dim); } .stops .past b, .stops .skip b { font-weight: 400; }
 .stops .skip::after { display: none; }
 .stops .here span, .stops .here i, .stops .soon i { color: var(--accent); font-weight: 600; }
@@ -520,6 +522,9 @@ body:not(.street) #traffic-say, body.simple:not(.street) #traffic { display: non
   .street:not(.inside) #lang { min-height: 36px; margin: 0; padding: 0 10px; font-size: 13px; } .street:not(.inside) :is(#count, #per-line) { display: none; }
   .street #modes { top: 58px; gap: 4px; padding: 3px; } .street #modes button { min-height: 40px; font-size: 13px; }
   .street #ask { top: 110px; } .street #ask button { display: flex; align-items: baseline; gap: 6px; min-height: 40px; padding: 9px 10px; } .street #ask b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; text-align: left; }
+  /* Tamil words are longer: the label goes above, and five buttons share the row. */
+  .street:lang(ta) #ask button, :lang(ta) .street #ask button { display: block; padding: 3px 10px; line-height: 1.25; } :lang(ta) .street #ask small { font-size: 11px; }
+  :lang(ta) .street[data-ride]:not([data-ride="city"], [data-tab="plan"]) #open { gap: 2px; padding: 3px 2px; } :lang(ta) .street[data-ride]:not([data-ride="city"], [data-tab="plan"]) #open button { flex: 1 1 auto; padding: 0; font-size: 12.5px; } :lang(ta) .street[data-ride="bus"]:not([data-ride="city"], [data-tab="plan"]) #open button { font-size: clamp(10.5px, 3vw, 12px); } :lang(ta) .stops li { gap: 6px; font-size: 13px; }
   .street #view { top: 58px; } .street :is(#closed, #at, #chip) { top: 156px; } .street:has(#at:not([hidden])) :is(#closed, #chip) { top: 206px; }
   .street[data-ride]:not([data-ride="city"], [data-tab="plan"]) #open { gap: 4px; padding: 3px; } .street #open button { min-height: 40px; font-size: 12.5px; }
   .street :is(#ride, #about) { bottom: calc(var(--foot, 24px) + 58px); } .street #ride { padding: 8px 10px; } .street #ride p { font-size: 13px; } .street #ride button { font-size: 13px; }
@@ -556,3 +561,14 @@ body:not(.street) #traffic-say, body.simple:not(.street) #traffic { display: non
   #about.halt:not(.tall):has(#about-pull:not([hidden])) #about-say :is(small, p) { display: none; }
   #about-pull::before { content: ""; display: block; width: 40px; height: 4px; margin: auto; border-radius: 2px; background: #7b8794; }
 }
+/* The driving game has the screen to itself, but for the credit of the map. */
+.driving :is(#top, #modes, #ask, #open, #bus, #ride, #about, #card, #key, #chip, #closed, #at, #you-at) { display: none !important; }
+#bus .play { width: 100%; margin: 4px 0 10px; }
+#game-top { position: fixed; z-index: 3; top: var(--gap); left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 2 * var(--gap))); box-sizing: border-box; min-height: 60px; padding: 10px 60px 10px 14px; }
+#game-top p { margin: 0 0 2px; font-size: 14px; } #game-top p:empty { margin: 0; } #game-next span { display: block; color: var(--dim); } #game-say { color: var(--accent); font-weight: 600; } #game-end { position: absolute; top: 8px; right: 8px; min-width: 44px; min-height: 44px; }
+.lamp { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 50%; background: #35c26b; } .lamp.red { background: #ff5148; }
+#game-pedals { position: fixed; z-index: 3; bottom: calc(var(--foot, 28px) + 14px); left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 2 * var(--gap))); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#game-pedals button { flex: 1; min-height: 72px; font-size: 18px; font-weight: 700; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } #game-pedals [data-pedal="brake"] { background: #8f231f; border-color: #c2453f; } #game-pedals .down { filter: brightness(1.35); transform: scale(0.97); }
+#game-speed { margin: 0; padding: 8px 6px; min-width: 92px; border: 1px solid var(--line); border-radius: 12px; background: #161c25; color: #eef2f6; box-sizing: border-box; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; } #game-speed b { display: block; font-size: 26px; line-height: 1.1; }
+#game-done { position: fixed; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(360px, calc(100% - 2 * var(--gap))); max-height: calc(100% - 60px); overflow: auto; box-sizing: border-box; padding: 18px; } #game-done h2 { margin: 0 0 10px; font-size: 20px; } #game-done dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 0; } #game-done dd { margin: 0; font-weight: 700; } #game-done .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } #game-done .acts button { flex: 1 1 auto; min-height: 44px; }
+@media (max-height: 500px) { #game-pedals button { min-height: 56px; } #game-top p { font-size: 13px; } }

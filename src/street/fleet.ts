@@ -1,22 +1,12 @@
-import { CanvasTexture, DoubleSide, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3, type BufferGeometry, type Material } from "three";
+import { type CanvasTexture, DoubleSide, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3, type BufferGeometry, type Material } from "three";
 import { busGeometry, LOOKS, Skin, type BusLook } from "./busmodel.ts";
+import { shade } from "./cars.ts";
 import { along, RAIL_TOP } from "./near.ts";
 import type { Only } from "./ride.ts";
 import { armGeometry, cabGeometry, coachGeometry, trainSkin } from "./trainmodel.ts";
 import { BUS_TYPES } from "../sim/bustype.ts";
 import { PITCH, TRAIN_LOOKS, type LocalTrain, type TrainLook } from "../sim/local.ts";
 import type { Point, Spot } from "../sim/path.ts";
-
-/** A soft shadow to stand on. */
-function shade(): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [128, 48];
-  const g = canvas.getContext("2d")!;
-  // Only the blurred shadow of a box drawn out of sight; Safari has no blur filter.
-  [g.shadowColor, g.shadowBlur, g.shadowOffsetX] = ["rgba(20,24,30,0.6)", 12, 500];
-  g.fillRect(9 - 500, 9, 110, 30);
-  return new CanvasTexture(canvas);
-}
 
 /** Most coaches of one kind of train at a time. */
 const COACHES = 12 * 14;
@@ -57,12 +47,12 @@ export class Fleet {
   }
 
   /** The way of the route on the road, or none. */
-  follow(way: Point[] | null): void {
+  follow(way: Point[] | null, thin = false): void {
     if (way === this.way) return;
     this.way = way;
     this.line?.removeFromParent();
     this.line?.geometry.dispose();
-    this.line = way && along(way, 0.7, PINK);
+    this.line = way && along(way, thin ? 0.28 : 0.7, PINK);
     if (this.line) this.group.add(this.line);
   }
 
@@ -154,16 +144,15 @@ export class Fleet {
       const mesh = this.bus(look);
       if (!mesh) continue;
       count.set(look, i + 1);
-      this.put(mesh, i, spot, 2.6, scale, 0.1);
-      if (all < BUSES) this.put(this.shade, all++, spot, 2.6, scale, 0.09, look === "small" ? 0.72 : 1);
+      this.put(mesh, i, spot, scale, 0.1);
+      if (all < BUSES) this.put(this.shade, all++, spot, scale, 0.09, look === "small" ? 0.72 : 1);
     }
     this.done(this.shade, all);
     for (const [l, { mesh }] of this.buses) this.done(mesh, count.get(l)!);
   }
 
-  private put(mesh: InstancedMesh, n: number, s: Spot, left: number, scale: number, y: number, long = 1): void {
-    const [c, sn] = [Math.cos(s.yaw), Math.sin(s.yaw)];
-    V.set(s.x - sn * left, y + s.y, s.z - c * left);
+  private put(mesh: InstancedMesh, n: number, s: Spot, scale: number, y: number, long = 1): void {
+    V.set(s.x, y + s.y, s.z);
     mesh.setMatrixAt(n, M.compose(V, Q.setFromAxisAngle(UP, s.yaw), S.set(scale * long, scale, scale)));
   }
 

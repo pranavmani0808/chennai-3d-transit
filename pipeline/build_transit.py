@@ -12,6 +12,7 @@ import re
 from collections import defaultdict
 
 from build_fares import Stages
+from build_lines import tamil
 from geo import CACHE, OUT, to_xz
 
 SRC = CACHE / "transit"
@@ -50,7 +51,7 @@ def main():
         if (kind, key) not in index:
             x, z = to_xz(float(lon), float(lat))
             index[kind, key] = len(stops)
-            stops.append([name, round(x), round(z), kind])
+            stops.append([name, round(x), round(z), kind, *([tamil(name)] if kind == RAIL and tamil(name) else [])])
         return index[kind, key]
 
     def strays(calls):

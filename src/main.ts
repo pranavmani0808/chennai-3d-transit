@@ -47,7 +47,9 @@ function firstQuality(): Quality {
 }
 
 async function start() {
-  const res = await fetch(`${BASE}metro.json`);
+  // On a weak connection a download can hang for good; a new one often gets through.
+  const ask = (ms: number) => fetch(`${BASE}metro.json`, { signal: AbortSignal.timeout(ms) });
+  const res = await ask(12_000).catch(() => ask(30_000));
   if (!res.ok) throw new Error(`metro.json: HTTP ${res.status}`);
   const net = buildNetwork((await res.json()) as MetroJson);
   const tables = net.lines.map((l) => new LineTimetable(l, chennaiDay() === 0 ? "sunday" : "week"));
@@ -104,7 +106,9 @@ async function start() {
   const map = new SimpleMap(net, tables, (hit) => ui.tap(hit));
   setLang(firstLang());
   // The metro still works without them.
-  const lines = loadLines(BASE).catch((e) => void console.warn(e));
+  /** The street map draws the roads first, and asks for these after them. */
+  let wanted = () => {};
+  const lines = new Promise<void>((done) => (street ? (wanted = done) : done())).then(() => loadLines(BASE)).catch((e) => void console.warn(e));
   void lines.then((data) => {
     if (!data) return;
     map.local = ui.local = new LocalPaths(data);
@@ -144,6 +148,7 @@ async function start() {
       requestAnimationFrame(tick);
     }
     Object.assign(act, simple);
+    wanted();
     fill();
     ui.settle();
     ui.simple(true, say.trim());
@@ -178,9 +183,10 @@ async function start() {
 
   const loadStreet = async () => {
     ui.loading(true, "Loading the street map…");
+    const slow = setTimeout(() => ui.stuck(), 12_000);
     try {
       const { startStreet } = await streetCode!;
-      const ready = await startStreet({ net, tables, clock, ui, base: BASE, lite: quality === "low" || quality === "lite", testing, picked: () => picked, lines });
+      const ready = await startStreet({ net, tables, clock, ui, base: BASE, lite: quality === "low" || quality === "lite", testing, picked: () => picked, lines, up: () => wanted() });
       const { select } = ready.actions;
       engine = ready;
       Object.assign(act, ready.actions, { view: simple.view, lang: simple.lang, plan: (show: Parameters<Actions["plan"]>[0], free: Parameters<Actions["plan"]>[1]) => {
@@ -191,10 +197,16 @@ async function start() {
       ui.settle();
       ready.run(picked, map.train);
       if (at && net.byId.has(at)) act.flyToStation(at);
+      const offline = () => ui.offline(!navigator.onLine);
+      for (const change of ["online", "offline"]) addEventListener(change, offline);
+      if (!navigator.onLine) offline();
+      // Once the opening is over, so that nothing slows it.
+      setTimeout(() => void import("./offline.ts").then((m) => m.keepForOffline(BASE)), 6000);
     } catch (e) {
       console.error(e);
       toSimple("The street map could not load, so here is the simple map.");
     }
+    clearTimeout(slow);
     uncover();
     ui.loading(false);
   };

@@ -11,7 +11,7 @@ export type Kind = typeof BUS | typeof RAIL | typeof METRO;
 
 /** What pipeline/build_transit.py writes. Lists of numbers hold the steps between them. */
 export interface TransitJson {
-  stops: [name: string, x: number, z: number, kind: 0 | 1][];
+  stops: [name: string, x: number, z: number, kind: 0 | 1, nameTa?: string][];
   /** Minutes after the first stop, then for each set of days (1 Monday to Saturday, 2 Sunday, 3 all) the minutes after midnight it leaves, then MTC's ids for it, then twice the fare stages passed at each stop, where known. */
   routes: [kind: 0 | 1, name: string, stops: number[], minutes: number[], leaves: [days: number, at: number[]][], works: string[], stages?: number[]][];
 }
@@ -119,7 +119,7 @@ export class Transit {
       let n = 0;
       return steps.map((s) => (n += s) * by);
     };
-    this.stops = json.stops.map(([name, x, z, kind]) => ({ name, nameTa: null, x, z, kind, station: null, calls: [] }));
+    this.stops = json.stops.map(([name, x, z, kind, ta]) => ({ name, nameTa: ta ?? null, x, z, kind, station: null, calls: [] }));
     this.routes = json.routes.map(([kind, name, stops, minutes, leaves, works, stages]) => {
       const depart = sum(minutes, 60);
       return { kind, name, dir: 1, stops: sum(stops), arrive: depart, depart, leaves: leaves.map(([days, at]) => ({ days, at: sum(at, 60) })), works, stages: stages ? sum(stages) : null };

@@ -376,11 +376,13 @@ export class Skin {
     box(l.roof, 0, 2.9, W, H);
     box(l.low, 0, 0, W, 0.6);
     box("#17191c", 0.2, 1.62, W - 0.2, 2.86, 0.1);
-    this.glass(0.3, H - 2.42, W - 0.3, H - 1.72, false, ev ? 0.8 : 0.3);
+    // Dark glass and big red lamps, so that nobody takes it for the front.
+    this.glass(0.3, H - 2.42, W - 0.3, H - 1.86, false, 0.9);
     this.board(W / 2 - 0.6, H - 2.78, 1.2, 0.28, number);
     for (let y = 0.78; y < 1.4; y += 0.1) box("#24272b", 0.55, y, W - 0.55, y + 0.045);
     for (const x of [0.08, W - 0.32]) {
-      box("#d3151c", x, 1.12, x + 0.24, 1.5, 0.05);
+      box("#15171a", x - 0.05, 0.68, x + 0.29, 1.58, 0.06);
+      box("#ff2a24", x, 1.12, x + 0.24, 1.52, 0.05);
       box("#ff9d2e", x, 0.9, x + 0.24, 1.08, 0.05);
       box("#f3f3ee", x, 0.74, x + 0.24, 0.86, 0.05);
     }

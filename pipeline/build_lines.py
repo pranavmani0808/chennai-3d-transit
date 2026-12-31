@@ -8,6 +8,7 @@ import heapq
 import json
 import math
 from collections import Counter, defaultdict
+from pathlib import Path
 
 from geo import CACHE, OUT, to_xz
 
@@ -27,6 +28,12 @@ NAMES = {
     "Velachery": ("Velachery", "வேளச்சேரி"), "Chengalpattu Junction": ("Chengalpattu", "செங்கல்பட்டு"), "Tiruvallur": ("Tiruvallur", "திருவள்ளூர்"),
     "Gummidipundi": ("Gummidipoondi", "கும்மிடிப்பூண்டி"), "Arakkonam Junction": ("Arakkonam", "அரக்கோணம்"), "Kanchipuram": ("Kanchipuram", "காஞ்சிபுரம்"),
 }
+# The other stations as OpenStreetMap writes them (see railnames.overpassql). Those it has no Tamil name for are left out and stay in English.
+TAMIL = json.loads((Path(__file__).parent / "rail_names.json").read_text())
+
+
+def tamil(name):
+    return NAMES[name][1] if name in NAMES else TAMIL.get(name, "")
 
 
 def off(p, a, b):
@@ -215,7 +222,7 @@ def main():
     road = roads()
     rail, stations = rails()
     rail = pack(rail, UNIT["rail"])
-    rows = [[*NAMES.get(n, (n, "")), x, z, MAJOR.index(n) + 1 if n in MAJOR else 0] for n, x, z, _ in stations]
+    rows = [[*NAMES.get(n, (n, tamil(n))), x, z, MAJOR.index(n) + 1 if n in MAJOR else 0] for n, x, z, _ in stations]
     text = json.dumps({"unit": UNIT, "bus": bus, "rail": rail, "stations": rows}, ensure_ascii=False, separators=(",", ":"))
     (OUT / "lines.json").write_text(text)
     # On its own, so that a slow phone has the lines first.
