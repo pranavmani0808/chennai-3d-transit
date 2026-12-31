@@ -1700,6 +1700,20 @@ groups.fly = async () => {
   const see = (page) => page.evaluate(() => { const m = window.__metro.street; return { zoom: m.getZoom(), pitch: m.getPitch(), lng: m.getCenter().lng, lat: m.getCenter().lat }; });
   const landed = (page, zoom) => until(page, (z) => window.__metro.street.getZoom() > z && !window.__metro.street.isMoving(), zoom, { timeout: 15_000 });
   const sizes = [["laptop", DESK, ""], ["phone", PHONE, ""], ["small phone, Tamil", { ...PHONE, viewport: { width: 320, height: 568 } }, "&lang=ta"], ["phone on its side", { ...PHONE, viewport: { width: 844, height: 390 } }, ""]];
+  await check("fly: no panel covers another in short and in between windows", async () => {
+    for (const [width, height, extra] of [[1366, 640, ""], [930, 800, ""], [1024, 520, "&lang=ta"], [932, 430, ""], [844, 390, "&lang=ta"]]) {
+      const page = await open(`view=street${extra}`, { viewport: { width, height } }, live);
+      for (const mode of ["", "metro", "rail", "bus"]) {
+        if (mode) { await page.click(`[data-mode="${mode}"]`); await landed(page, 16); await page.waitForTimeout(400); }
+        const over = await page.evaluate(() => {
+          const all = ["#top", "#modes", "#ask", "#open", "#ride", "#tabs", "#bus"].map((q) => document.querySelector(q)).filter((e) => e?.checkVisibility({ visibilityProperty: true })).map((e) => [e.id, e.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+          return all.flatMap(([a, r], i) => [...(r.top < -1 || r.bottom > innerHeight + 1 ? [`${a} is cut off`] : []), ...all.slice(i + 1).filter(([, q]) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 3 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 3).map(([b]) => `${a} and ${b}`)]);
+        });
+        assert.deepEqual(over, [], `${width}x${height}${extra} ${mode || "home"}`);
+      }
+      await page.close();
+    }
+  });
   const flights = sizes.map(([kind, options, extra]) => () => check(`fly, ${kind}: down to a metro train, a local train and the buses, and back up`, async () => {
     const page = await open(`view=street${extra}`, options, live);
     const name = kind.replaceAll(/[ ,]+/g, "-");
